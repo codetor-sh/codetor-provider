@@ -121,6 +121,11 @@ try {
   await run(['pending', 'MockBearer', 'beta-free']); await run(['off']); fs.writeFileSync(dataFile('keys.json'), '{}');
   await run(['pending', 'NewProv']); r = await hook('/connect-key PENDING-KEY-ABCDEFGHIJK-1234'); assert.equal(JSON.parse(fs.readFileSync(dataFile('keys.json'), 'utf8')).NewProv, 'PENDING-KEY-ABCDEFGHIJK-1234'); ok('hook: pending key is stored for the pending provider');
   r = await hook('/connect-key zzzkey-LONGER-than12'); assert.match(JSON.parse(r.stdout).reason, /not known which provider/); assert.ok(readJsonT(dataFile('scrub.json')).some((e) => e.k === 'zzzkey-LONGER-than12')); r = await hook('/connect-key'); assert.match(JSON.parse(r.stdout).reason, /No key given/); ok('hook: clear error when provider or key is missing');
+  // bare key right after a pending switch is intercepted; without pending it is left alone
+  r = await hook('sk-ant-usr-AAAAAAAAAAAAAAAAAAAAAAAAAAAA'); assert.equal(r.stdout.trim(), ''); ok('hook: a bare key-like message is NOT touched when nothing is pending');
+  await run(['off']); await run(['pending', 'MockBearer', 'beta-free']); r = await hook(KEY + KEY); hj = JSON.parse(r.stdout); assert.equal(hj.decision, 'block'); assert.ok(!r.stdout.includes(KEY)); assert.match(hj.reason, /MockBearer: key saved/);
+  await run(['pending', 'MockBearer', 'beta-free']); r = await hook('hello how are you today my friend'); assert.equal(r.stdout.trim(), ''); await run(['key', 'MockBearer'], KEY); await run(['off']);
+  ok('hook: with a pending switch, a bare key pasted as the next message is stored and blocked; ordinary text is left alone');
   await run(['key', 'MockBearer'], KEY); await run(['key', 'MockBridged'], KEY); await run(['key', 'MockApiKey'], KEY);
   // scrub: overwrite the key in logs with same-length filler
   const proj = path.join(CFG, 'projects', 'p'); fs.mkdirSync(proj, { recursive: true });

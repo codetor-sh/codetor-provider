@@ -10,6 +10,8 @@ const TOKEN = process.env.BRIDGE_TOKEN || '';
 const UP = (process.env.BRIDGE_UPSTREAM || '').replace(/\/+$/, '');
 const KEY = process.env.BRIDGE_KEY || '';
 const DEFAULT_MODEL = process.env.BRIDGE_DEFAULT_MODEL || '';
+// BRIDGE_PIN=1: send EVERY request to the chosen model. After a live provider switch Claude Code may still send the previous provider's model name for a while.
+const PIN = process.env.BRIDGE_PIN === '1';
 const MAXTOK_PARAM = process.env.BRIDGE_MAXTOK_PARAM || (UP.includes('api.openai.com') ? 'max_completion_tokens' : 'max_tokens');
 const MAX_OUT = Number(process.env.BRIDGE_MAX_OUT || 32000);
 // OpenAI-compatible services such as Gemini may reject these keys; OpenAI does not need them.
@@ -94,7 +96,7 @@ function convertToolChoice(tc) {
 }
 
 function buildRequest(body) {
-  const model = String(body.model || '').startsWith('claude-') && DEFAULT_MODEL ? DEFAULT_MODEL : body.model || DEFAULT_MODEL;
+  const model = DEFAULT_MODEL && (PIN || String(body.model || '').startsWith('claude-')) ? DEFAULT_MODEL : body.model || DEFAULT_MODEL;
   const req = { model, messages: convertMessages(body.system, body.messages), stream: !!body.stream };
   const tools = convertTools(body.tools);
   if (tools.length) { req.tools = tools; const tc = convertToolChoice(body.tool_choice); if (tc) req.tool_choice = tc; }

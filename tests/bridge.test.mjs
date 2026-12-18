@@ -105,6 +105,16 @@ try {
   const ct = await (await fetch(`http://127.0.0.1:${PORT}/v1/messages/count_tokens`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': LOCAL }, body: '{"messages":[{"role":"user","content":"abcdefgh"}]}' })).json(); assert.ok(ct.input_tokens > 0);
   assert.ok(!logs.includes(REAL_KEY) && !logs.includes(LOCAL), 'key present in the log');
   ok('/v1/models ("models/" prefix removed), count_tokens, no key in the log');
+  // 8) BRIDGE_PIN=1: any requested model name (also a leftover from a previous provider) goes to the chosen model
+  const PORT2 = PORT + 1;
+  const pinned = spawn(process.execPath, [path.join(here, '..', 'bridge', 'codetor-bridge.mjs')], { env: { ...process.env, BRIDGE_PORT: String(PORT2), BRIDGE_TOKEN: LOCAL, BRIDGE_UPSTREAM: `http://127.0.0.1:${upPort}/v1`, BRIDGE_KEY: REAL_KEY, BRIDGE_DEFAULT_MODEL: 'real-model', BRIDGE_PIN: '1' }, stdio: 'ignore' });
+  try {
+    for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${PORT2}/health`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
+    mode = 'text';
+    await fetch(`http://127.0.0.1:${PORT2}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': LOCAL }, body: JSON.stringify({ model: 'deepseek-flash[1m]', max_tokens: 10, messages: [{ role: 'user', content: 'a' }] }) });
+    assert.equal(last.body.model, 'real-model');
+  } finally { pinned.kill(); }
+  ok('pin: a leftover model name from the previous provider is replaced by the chosen model');
   console.log(`OK: ${n} bridge checks passed`);
 } catch (e) { console.error('ERROR:', e.message); console.error(logs.slice(-600)); process.exitCode = 1; }
 finally { bridge.kill(); upstream.close(); }

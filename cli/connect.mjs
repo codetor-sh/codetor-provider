@@ -106,7 +106,7 @@ async function bridgeStart({ name, upstream, port, model, key, token, fixedPort 
     if (!free) die(`No free port near ${port} for the bridge.`); port = free;
   }
   const out = fs.openSync(F.log, 'a', 0o600);
-  const child = spawn(process.execPath, [BRIDGE_JS], { detached: true, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, BRIDGE_PORT: String(port), BRIDGE_TOKEN: token, BRIDGE_UPSTREAM: upstream, BRIDGE_KEY: key, BRIDGE_DEFAULT_MODEL: model } });
+  const child = spawn(process.execPath, [BRIDGE_JS], { detached: true, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, BRIDGE_PORT: String(port), BRIDGE_TOKEN: token, BRIDGE_UPSTREAM: upstream, BRIDGE_KEY: key, BRIDGE_DEFAULT_MODEL: model, BRIDGE_PIN: '1' } });
   child.unref();
   for (let i = 0; i < 50; i++) { if (await health(port) && pidAlive(child.pid)) break; if (i === 49) { try { process.kill(child.pid); } catch { /* */ } die(`Bridge did not start (port ${port} may be busy). Log: ${F.log}`); } await sleep(200); }
   writeJson(F.bridge, { name, upstream, port, model, token, pid: child.pid });
@@ -171,8 +171,12 @@ function scrubSoon() { try { spawn(process.execPath, [fileURLToPath(import.meta.
 async function cmdHookKey() { // stdin: Claude Code hook JSON ({prompt: "..."}). Unrelated prompts are left alone.
   let raw = ''; for await (const c of process.stdin) raw += c;
   let prompt = ''; try { prompt = String(JSON.parse(raw).prompt || ''); } catch { return; }
-  const m = prompt.trim().match(/^\/(?:connect:)?connect-key(?:\s+([\s\S]*))?$/);
-  if (!m) return;
+  let m = prompt.trim().match(/^\/(?:connect:)?connect-key(?:\s+([\s\S]*))?$/);
+  // like OpenCode's key prompt: right after /connect asked for a key, the next message that is nothing but a key-like token IS the key
+  if (!m) {
+    const pend = readJson(F.pending, null); const tok = prompt.trim();
+    if (pend && Date.now() - pend.ts < PENDING_TTL && /^(bearer\s+)?["'`]?[A-Za-z0-9._~+\-\/=]{20,}["'`]?$/i.test(tok) && !/^\//.test(tok)) m = [tok, tok]; else return;
+  }
   const args = (m[1] || '').trim().split(/\s+/).filter(Boolean);
   const block = (reason) => { console.log(JSON.stringify({ decision: 'block', reason })); };
   const early = (reason) => { const raw = args.join(''); if (raw.length >= 12) { addScrub(normalizeKey(args.join(' '))); scrubSoon(); } block(reason); };
