@@ -7,6 +7,13 @@ description: Claude Code-u Anthropic-dən başqa model servisinə (öz serveri, 
 
 Claude Code `ANTHROPIC_BASE_URL` + açar ayarına baxır. `codetor-provider` bunları `~/.claude/settings.json`-a yazır.
 
+## Açıq söhbətdən çıxmadan keçid (sınanıb 2026-12-18)
+Claude Code `settings.json`-dakı `env`-i canlı oxuyur: ayarı dəyişəndən sonra söhbətdən çıxmaq lazım deyil, növbəti mesaj yeni provayderə gedir və söhbətin yaddaşı qalır.
+1. İstifadəçi söhbətdə `! codetor-provider` yazır, provayder seçir, açarı gizli sahəyə yazır.
+2. Skript üçüncü tərəf provayderlərdə `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` də yazır (Anthropic-in server aləti `advisor` başqa provayderdə HTTP 422 verir).
+3. Söhbət eyni pəncərədə davam edir. Geri qayıtmaq üçün `! codetor-provider off`.
+Sınanıb: Anthropic → DeepSeek, eyni prosesdə, yaddaş qaldı. Başqa istiqamətlər və GPT/Gemini (çevirici ilə) bu qaydada sınanmayıb.
+
 ## Qayda (pozma)
 - **Açarı heç vaxt özün yazma, istəmə, söhbətdə göstərmə.** İstifadəçi onu yalnız skriptin gizli sahəsinə yazır.
 - Skripti istifadəçi özü işlətsin: `! codetor-provider` (söhbətdə `!` prefiksi ilə).

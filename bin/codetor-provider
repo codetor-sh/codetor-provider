@@ -27,9 +27,12 @@ json_apply() { node -e '
     const want={ANTHROPIC_BASE_URL:process.env.CP_URL||null,
       ANTHROPIC_AUTH_TOKEN:useKey?null:process.env.CP_KEY, ANTHROPIC_API_KEY:useKey?process.env.CP_KEY:null,
       ANTHROPIC_MODEL:process.env.CP_MODEL||null, ANTHROPIC_SMALL_FAST_MODEL:process.env.CP_SMALL||null};
-    const prev=read(st).previous||{};
+    Object.assign(want, JSON.parse(process.env.CP_EXTRA||"{}"));
+    const stt=read(st), prev=stt.previous||{};
+    // əvvəlki provayderin yazdığı, indi lazım olmayan açarları köhnə dəyərinə qaytar (qalıq qalmasın)
+    for(const k of (stt.managed||[])) if(!(k in want)){ if(prev[k]===null||prev[k]===undefined) delete cfg.env[k]; else cfg.env[k]=prev[k]; delete prev[k]; }
     for(const [k,v] of Object.entries(want)){ if(!(k in prev)) prev[k]=cfg.env[k]===undefined?null:cfg.env[k]; if(v===null) delete cfg.env[k]; else cfg.env[k]=v; }
-    fs.writeFileSync(st,JSON.stringify({previous:prev,name:process.env.CP_NAME||"custom"},null,2),{mode:0o600});
+    fs.writeFileSync(st,JSON.stringify({previous:prev,managed:Object.keys(want),name:process.env.CP_NAME||"custom"},null,2),{mode:0o600});
   } else if(op==="off"){
     const prev=read(st).previous||{};
     for(const [k,v] of Object.entries(prev)){ if(v===null) delete cfg.env[k]; else cfg.env[k]=v; }
@@ -43,6 +46,9 @@ run_json() { CP_SETTINGS="$SETTINGS" CP_STATE="$STATE" CP_OP="$1" json_apply; }
 presets_list() { [ -f "$PRESETS" ] && node -e '
   const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
   p.providers.forEach((x,i)=>console.log((i+1)+") "+x.name+"  "+(x.base_url||"api.anthropic.com")+"  ["+(x.tier||"?")+" · "+x.status+"]"));' "$PRESETS"; }
+preset_env() { node -e '
+  const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).providers[Number(process.argv[2])-1];
+  console.log(JSON.stringify((p&&p.env)||{}))' "$PRESETS" "$1"; }
 preset_field() { node -e '
   const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).providers[Number(process.argv[2])-1];
   console.log(p?String(p[process.argv[3]]||""):"")' "$PRESETS" "$1" "$2"; }
@@ -86,9 +92,9 @@ cmd_set() {
   echo "Provayder seç:"; presets_list 2>/dev/null || true
   echo "0) Öz ünvanım (məs. öz serverim / LiteLLM)"
   printf 'Nömrə: '; read -r n
-  name=custom; url=""; model=""; small=""; auth=bearer
+  name=custom; url=""; model=""; small=""; auth=bearer; extra='{"CLAUDE_CODE_DISABLE_ADVISOR_TOOL":"1"}'
   if [ "$n" != "0" ] && [ -n "$n" ]; then
-    url=$(preset_field "$n" base_url); model=$(preset_field "$n" model); small=$(preset_field "$n" small_model); name=$(preset_field "$n" name); auth=$(preset_field "$n" auth); [ -n "$auth" ] || auth=bearer
+    url=$(preset_field "$n" base_url); model=$(preset_field "$n" model); small=$(preset_field "$n" small_model); name=$(preset_field "$n" name); auth=$(preset_field "$n" auth); [ -n "$auth" ] || auth=bearer; extra=$(preset_env "$n")
     [ -n "$name" ] || die "Belə nömrə yoxdur."
   fi
   if [ -z "$url" ] && [ "$auth" = "bearer" ]; then printf 'API ünvanı (https://...): '; read -r url; fi
@@ -109,12 +115,12 @@ cmd_set() {
     case "$m" in *[!0-9]*) model=$m ;; *) pick=$(printf '%s\n' "$ids" | sed -n "${m}p"); [ -n "$pick" ] && model=$pick || model=$m ;; esac
   fi
   [ -f "$SETTINGS" ] && [ ! -f "$BACKUP" ] && cp "$SETTINGS" "$BACKUP"
-  code=$(probe "$probe_url" "$key" "${model:-claude-sonnet-4-5}" "$auth")
+  code=$(probe "$probe_url" "$key" "$(printf %s "${model:-claude-sonnet-4-5}" | sed 's/\[.*//')" "$auth")
   if [ "$code" = "200" ]; then echo "Yoxlama: işləyir (HTTP 200)."
   else printf 'Yoxlama: HTTP %s. ' "$code"; head -c 300 /tmp/.cp_probe.$$ 2>/dev/null | tr -d '\r'; echo
        printf 'Yenə də yazılsın? [y/N] '; read -r a; [ "$a" = "y" ] || { rm -f /tmp/.cp_probe.$$; die "Yazılmadı."; }; fi
   rm -f /tmp/.cp_probe.$$
-  CP_AUTH="$auth" CP_URL="$url" CP_KEY="$key" CP_MODEL="$model" CP_SMALL="$small" CP_NAME="$name" run_json set
+  CP_EXTRA="$extra" CP_AUTH="$auth" CP_URL="$url" CP_KEY="$key" CP_MODEL="$model" CP_SMALL="$small" CP_NAME="$name" run_json set
   echo "Yazıldı${model:+ (model: $model)}. Claude Code-u yenidən aç. Geri qaytarmaq: codetor-provider off"
 }
 

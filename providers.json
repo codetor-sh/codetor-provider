@@ -16,15 +16,28 @@
       "model": "",
       "small_model": "",
       "tier": "paid+free",
-      "status": "yoxlanmayıb"
+      "status": "yoxlanmayıb",
+      "env": {
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+      }
     },
     {
       "name": "DeepSeek",
       "base_url": "https://api.deepseek.com/anthropic",
-      "model": "deepseek-chat",
+      "model": "deepseek-flash[1m]",
       "small_model": "deepseek-chat",
       "tier": "paid",
-      "status": "işləyir (2026-12-18, deepseek-chat, kod yazma sınanıb)"
+      "status": "işləyir (2026-12-18, rəsmi sənəd ayarları: deepseek-flash, açıq söhbətdə keçid sınanıb)",
+      "env": {
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek-flash[1m]",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek-flash[1m]",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek-flash",
+        "CLAUDE_CODE_SUBAGENT_MODEL": "deepseek-flash",
+        "CLAUDE_CODE_EFFORT_LEVEL": "max",
+        "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "786432",
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+      },
+      "source": "https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code/"
     },
     {
       "name": "Moonshot Kimi",
@@ -32,7 +45,10 @@
       "model": "",
       "small_model": "",
       "tier": "paid",
-      "status": "yoxlanmayıb"
+      "status": "yoxlanmayıb",
+      "env": {
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+      }
     },
     {
       "name": "Z.ai GLM",
@@ -40,7 +56,10 @@
       "model": "",
       "small_model": "",
       "tier": "paid",
-      "status": "yoxlanmayıb"
+      "status": "yoxlanmayıb",
+      "env": {
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+      }
     }
   ]
 }

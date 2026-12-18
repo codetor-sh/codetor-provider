@@ -32,3 +32,6 @@ Sonra `codetor-provider`: ünvan `http://127.0.0.1:4000`, açar = master açar, 
 - Gemini model adları tez köhnəlir (`gemini-2.5-flash` yeni istifadəçilərə bağlandı). `-latest` alias-ı daha dayanıqlıdır.
 - Claude Code tanımadığı modeli xəbərdarlıqla qəbul edir ("unrecognized_model") və 1M kontekst fərz edir; işləməyə mane olmur.
 - Proksini yalnız 127.0.0.1-də işlət. Açıq şəbəkəyə çıxarsan master açarı güclü et.
+
+## Alternativ: claude-code-router (Node)
+İctimaiyyətdə geniş yayılmış üsul: `@musistudio/claude-code-router` (`ccr`), `~/.claude-code-router/config.json`-da provayder və model xəritəsi, `ccr start` + `ccr code`. Node ilə işləyir (Python/LiteLLM-dən yüngül), Codetor-un Linux mühitində Node artıq var. **Bizdə sınanmayıb**, Android-də (Alpine) işləməsi də yoxlanmayıb. Qeyd: bəzi bələdçilər açarı `config.json`-a yazmağı məsləhət görür, bundan çəkin: açarı mühit dəyişəni kimi ver.
