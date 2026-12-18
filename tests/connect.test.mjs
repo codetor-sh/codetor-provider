@@ -35,12 +35,23 @@ const mock = http.createServer((req, res) => {
 });
 await new Promise((r) => mock.listen(MOCK_PORT, '127.0.0.1', r));
 
-const env = { ...process.env, CLAUDE_CONFIG_DIR: CFG, CONNECT_PRESETS: presets, CONNECT_NO_BROWSER: '1' };
+const catalog = path.join(T, 'catalog.json');
+fs.writeFileSync(catalog, JSON.stringify({
+  mockcat: { id: 'mockcat', name: 'Mock Cat', env: ['MOCKCAT_KEY'], npm: '@ai-sdk/openai-compatible', api: `http://127.0.0.1:${MOCK_PORT}/v1`, models: {
+    'a-free': { id: 'a-free', name: 'A Free', tool_call: true, cost: { input: 0, output: 0 }, limit: { context: 128000 } },
+    'b-paid': { id: 'b-paid', name: 'B Paid', tool_call: true, cost: { input: 1, output: 2 } },
+    'c-notools': { id: 'c-notools', name: 'C No Tools', tool_call: false, cost: { input: 1, output: 2 } },
+    'd-old': { id: 'd-old', name: 'D Old', tool_call: true, status: 'deprecated', cost: { input: 1, output: 2 } },
+    'gpt-5-x': { id: 'gpt-5-x', name: 'GPT Five X', tool_call: true, cost: { input: 3, output: 4 } } } },
+  'github-copilot': { id: 'github-copilot', name: 'Copilot', env: [], api: 'https://example.invalid', models: {} },
+  noapi: { id: 'noapi', name: 'No Api Provider', env: [], npm: '@ai-sdk/unknown', models: {} },
+}));
+const env = { ...process.env, CONNECT_CATALOG: catalog, CLAUDE_CONFIG_DIR: CFG, CONNECT_PRESETS: presets, CONNECT_NO_BROWSER: '1', CONNECT_NO_FETCH: '1' };
 for (const k of Object.keys(env)) if (k.startsWith('ANTHROPIC')) delete env[k];
 // spawnSync would block the fake server (same process), so run asynchronously
 const readJsonT = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
-const run = (args, input) => new Promise((resolve) => {
-  const c = spawn(process.execPath, [CLI, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] }); let stdout = '', stderr = '';
+const run = (args, input, extra = {}) => new Promise((resolve) => {
+  const c = spawn(process.execPath, [CLI, ...args], { env: { ...env, ...extra }, stdio: ['pipe', 'pipe', 'pipe'] }); let stdout = '', stderr = '';
   c.stdout.on('data', (d) => (stdout += d)); c.stderr.on('data', (d) => (stderr += d));
   const t = setTimeout(() => c.kill(), 60000); c.on('close', (status) => { clearTimeout(t); resolve({ status, stdout, stderr }); });
   c.stdin.end(input ?? '');
@@ -86,6 +97,14 @@ try {
   await run(['key', 'MockBearer'], KEY); await run(['use', 'MockBearer']); r = await run(['forget', 'MockBearer']); assert.match(r.stdout, /active provider/); assert.match((await run(['status'])).stdout, /default/i);
   await run(['key', 'MockBearer'], KEY); ok('forget: key deleted, a repeat says none stored, back to own account if it was active');
   r = await run(['list', 'free']); assert.ok(!/^0\)/m.test(r.stdout)); ok('list free: filter works');
+  // catalogue (models.dev format): derived providers, search, models, env key, recent
+  r = await run(['list']); assert.match(r.stdout, /Other: 1 more providers/); assert.ok(!/Copilot|No Api Provider/.test(r.stdout)); r = await run(['list', 'all']); assert.match(r.stdout, /Mock Cat/); ok('catalogue: unsupported providers hidden, others listed');
+  r = await run(['search', 'mock c']); assert.match(r.stdout, /Mock Cat/); r = await run(['search', 'zzzz']); assert.match(r.stdout, /No provider matches/); ok('search: finds by name, says so when nothing matches');
+  r = await run(['models', 'mockcat']); const ml = r.stdout.split('\n'); assert.match(ml[0], /RECOMMENDED: gpt-5-x/); assert.match(ml[1], /^a-free  A Free  \[FREE\]  128k ctx/); assert.ok(!r.stdout.includes('d-old') && !/^c-notools/m.test(r.stdout)); assert.match(r.stdout, /1 model\(s\) without tool calling/); ok('models: free first, deprecated and no-tool models hidden, default by priority, works without a key');
+  r = await run(['models', 'mockcat', '--all']); assert.match(r.stdout, /c-notools/); r = await run(['models', 'mockcat', 'paid']); assert.ok(!r.stdout.includes('a-free  A Free')); ok('models: --all and text filter');
+  r = await run(['keys'], '', { MOCKCAT_KEY: KEY }); assert.match(r.stdout, /Mock Cat: key from environment variable \$MOCKCAT_KEY/); assert.ok(!r.stdout.includes(KEY));
+  r = await run(['use', 'mockcat'], '', { MOCKCAT_KEY: KEY }); assert.equal(r.status, 0, r.stderr + r.stdout); assert.match(r.stdout, /^OK: Mock Cat \(model: gpt-5-x\)/); assert.ok(!fs.readFileSync(SETTINGS, 'utf8').includes(KEY)); ok('use: key from the provider env var, default model picked, no key written to settings');
+  r = await run(['recent']); assert.match(r.stdout, /Mock Cat \| gpt-5-x/); await run(['off']); ok('recent: last used model is remembered');
   // the shipped providers.json must be valid and complete
   const shipped = JSON.parse(fs.readFileSync(path.join(path.dirname(CLI), '..', 'providers.json'), 'utf8')).providers;
   assert.ok(shipped.length >= 11 && shipped.some((x) => /free/i.test(x.tier)) && shipped.every((x) => x.name && x.status && (x.base_url || x.bridge || x.auth === 'api_key'))); ok('providers.json is valid JSON with complete entries');

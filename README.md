@@ -1,6 +1,6 @@
 # connect — `/connect` for Claude Code
 
-Like OpenCode's `/connect`: type `/connect` inside Claude Code, pick a provider and a model from a list, add your key, and keep chatting in the same session. Supports Anthropic, DeepSeek, Gemini and OpenAI (plus Kimi, GLM and OpenRouter, untested).
+Like OpenCode's `/connect`: type `/connect` inside Claude Code, pick a provider and a model from a list, add your key, and keep chatting in the same session. The provider and model list comes from the open [models.dev](https://models.dev) catalogue (the same source OpenCode uses): about 300 providers and 10,000 models, with prices, tool-calling support and free models. Hand-tested so far: Anthropic, DeepSeek, Gemini and OpenAI; everything else is marked `untested`.
 
 Meant for Windows, macOS and Linux (only Node 18+ is needed, which ships with Claude Code). **Only tested on macOS so far.**
 
@@ -22,9 +22,13 @@ claude plugin update connect@codetor
 ## Usage
 - `/connect` shows the list; pick a provider and a model.
 - If there is no key yet, type this inside Claude Code: `/connect-key <key>`. The plugin's hook intercepts the text before the model, stores it and blocks the prompt: the key never reaches the model and is scrubbed from the local logs. A fingerprint is shown after saving (first characters, last 4, length) so you can check you typed it right. If the key was waiting for a `/connect` choice, the switch happens right away.
+- Popular providers come first, the rest are one search away: `/connect groq`, `/connect qwen`. Models are listed with free ones first (`[FREE]` = priced at zero in the catalogue), deprecated models and models without tool calling are hidden, and the last models you used are remembered.
+- A provider also counts as connected if its usual environment variable is set (for example `GROQ_API_KEY`), like in OpenCode.
 - `/connect gemini` is a shortcut. `/connect claude` returns to your own Claude account (no key needed). `/connect status` shows the current state, `/connect off` goes back, `/connect forget <provider>` (or `forget all`) deletes a saved key.
 
 ## How it works
+- The catalogue is downloaded from `https://models.dev/api.json` and cached for an hour in `~/.claude/connect/models.json`. If the download fails, the cached copy (or just the hand-tested list) is used.
+- Providers with an OpenAI-style API go through the local translator; providers needing special sign-in (GitHub Copilot, AWS Bedrock, Azure, Google Vertex) and ChatGPT/Codex-style subscription logins are not supported.
 - Claude Code reads `env` from `settings.json` live, so when the setting changes the conversation moves to the new provider in the same window.
 - Providers that speak Anthropic's format (DeepSeek, Anthropic, Kimi/GLM) are used directly.
 - **Gemini and OpenAI** do not speak Anthropic's format: a small translator in the package (`bridge/codetor-bridge.mjs`, zero dependencies) starts automatically and listens on `127.0.0.1` only.
@@ -34,7 +38,8 @@ claude plugin update connect@codetor
 - **Wait a few seconds after a switch.** Claude Code picks up the setting after a few seconds, not instantly: in testing, a message sent right after the switch still went to the old model, one sent 8 seconds later went to the new one. `/connect status` shows which model is active.
 - Other models can be weaker than Claude at file edits and tool calls.
 - The translator stops when the computer restarts; it comes back at the next Claude Code launch.
-- Tested: Anthropic, DeepSeek, Gemini (`gemini-flash-latest`), OpenAI (`gpt-5.4`). OpenRouter, Kimi and GLM are untested.
+- Tested: Anthropic, DeepSeek, Gemini (`gemini-flash-latest`), OpenAI (`gpt-5.4`). Every other catalogue provider is untested; free models are often weaker at tool calls.
+- Claude Code cannot draw a pop-up window; the list is shown as paged choices plus search instead of OpenCode's single searchable dialog.
 - A bare `/connect` works through an ordinary command file the plugin writes on first launch (`~/.claude/commands/connect.md`); on the very first launch you can use `/connect:connect`.
 
 ## Tests

@@ -9,14 +9,16 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { readCatalogSync, refreshCatalog, deriveProviders, modelList, defaultModel, matchScore } from './catalog.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const CFG_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const SETTINGS = path.join(CFG_DIR, 'settings.json');
 const DATA = process.env.CONNECT_DATA_DIR || path.join(CFG_DIR, 'connect');
-const F = { keys: path.join(DATA, 'keys.json'), state: path.join(DATA, 'state.json'), bridge: path.join(DATA, 'bridge.json'), log: path.join(DATA, 'bridge.log'), pending: path.join(DATA, 'pending.json'), scrub: path.join(DATA, 'scrub.json'), backup: path.join(CFG_DIR, 'settings.json.connect.bak') };
+const F = { keys: path.join(DATA, 'keys.json'), state: path.join(DATA, 'state.json'), bridge: path.join(DATA, 'bridge.json'), log: path.join(DATA, 'bridge.log'), pending: path.join(DATA, 'pending.json'), recent: path.join(DATA, 'model.json'), scrub: path.join(DATA, 'scrub.json'), backup: path.join(CFG_DIR, 'settings.json.connect.bak') };
 const PRESETS = process.env.CONNECT_PRESETS || path.join(ROOT, 'providers.json');
+const CATALOG_FILE = process.env.CONNECT_CATALOG || path.join(DATA, 'models.json');
 const BRIDGE_JS = process.env.CONNECT_BRIDGE || path.join(ROOT, 'bridge', 'codetor-bridge.mjs');
 const ADVISOR_OFF = { CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' }; // Anthropic's server-side tool makes third-party providers return HTTP 422
 const MANAGED_DEFAULT = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL'];
@@ -27,18 +29,23 @@ const writeJson = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true, m
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- providers ----------
-const providers = () => readJson(PRESETS, { providers: [] }).providers;
+let _P = null; // derived list: hand-tested presets + the models.dev catalogue (OpenCode's source), cached on disk
+const providers = () => _P ?? (_P = deriveProviders(readCatalogSync(CATALOG_FILE), readJson(PRESETS, { providers: [] }).providers));
+async function ensureCatalog(force = false) { const r = await refreshCatalog(CATALOG_FILE, { force }); if (r.ok && !r.cached) _P = null; return r; }
 function findPreset(q) {
-  const list = providers(); if (!q) return null;
-  const s = String(q).toLowerCase();
-  const i = /^\d+$/.test(s) ? Number(s) - 1 : list.findIndex((x) => x.name.toLowerCase().startsWith(s) || x.name.toLowerCase().includes(s));
-  return i >= 0 && i < list.length ? list[i] : null;
+  const list = providers(); if (!q) return null; const s = String(q).trim().toLowerCase();
+  if (/^\d+$/.test(s)) return list[Number(s) - 1] || null;
+  return list.find((x) => x.id === s || x.name.toLowerCase() === s) || list.find((x) => x.name.toLowerCase().startsWith(s) || (x.id || '').startsWith(s)) || list.find((x) => x.name.toLowerCase().includes(s)) || null;
 }
 const host = (u) => { try { return new URL(u).host; } catch { return u; } };
 
 // ---------- key store ----------
 const getKey = (name) => readJson(F.keys, {})[name] || '';
 const putKey = (name, key) => { const d = readJson(F.keys, {}); d[name] = key; writeJson(F.keys, d); };
+// like OpenCode: a provider also counts as connected when one of its env vars (e.g. GROQ_API_KEY) is set
+const envKey = (p) => { for (const n of p?.keyEnv || []) if (process.env[n]) return { key: process.env[n], from: n }; return null; };
+const keyOf = (p, name) => getKey(name) || envKey(p)?.key || '';
+function recordRecent(name, model) { const d = readJson(F.recent, { recent: [] }); writeJson(F.recent, { ...d, recent: [{ provider: name, model }, ...(d.recent || []).filter((r) => !(r.provider === name && r.model === model))].slice(0, 10) }); }
 
 // ---------- network ----------
 const headers = (key, auth) => ({ 'content-type': 'application/json', 'anthropic-version': '2023-06-01', ...(auth === 'api_key' ? { 'x-api-key': key } : { authorization: `Bearer ${key}`, 'x-api-key': key }) });
@@ -183,11 +190,25 @@ async function cmdHookKey() { // stdin: Claude Code hook JSON ({prompt: "..."}).
 
 
 // ---------- commands ----------
+const rowText = (x, i, keys) => `${i + 1}) ${x.name}  ${x.base_url ? host(x.base_url) : x.bridge ? 'bridge → ' + host(x.bridge.upstream) : 'api.anthropic.com'}  [${x.tier || '?'} · ${x.status || 'untested'}]${keys[x.name] ? '  ✓ key saved' : envKey(x) ? `  ✓ key in $${envKey(x).from}` : ''}`;
 async function cmdList(filter) {
-  const keys = readJson(F.keys, {});
-  if (filter !== 'free') console.log('0) Claude (your own account / subscription)  NO KEY NEEDED: the Claude you signed in to with /login  [subscription]  → /connect claude');
-  providers().forEach((x, i) => { if (filter === 'free' && !/free/i.test(x.tier || '')) return; console.log(`${i + 1}) ${x.name}  ${x.base_url ? host(x.base_url) : x.bridge ? 'bridge → ' + host(x.bridge.upstream) : 'api.anthropic.com'}  [${x.tier || '?'} · ${x.status}]${keys[x.name] ? '  ✓ key saved' : ''}`); });
+  await ensureCatalog();
+  const keys = readJson(F.keys, {}); const all = providers();
+  if (filter === 'free') { console.log('Providers with free models or a free tier (free = priced at zero in the catalogue, or a free plan):'); all.forEach((x, i) => { if (x.freeCount || /free/i.test(x.tier || '')) console.log(rowText(x, i, keys)); }); return; }
+  console.log('0) Claude (your own account / subscription)  NO KEY NEEDED: the Claude you signed in to with /login  [subscription]  → /connect claude');
+  const pop = all.filter((x) => x._rank < 100); const rest = all.length - pop.length;
+  console.log('Popular:'); pop.forEach((x) => console.log(rowText(x, all.indexOf(x), keys)));
+  if (filter === 'all') { console.log('Other:'); all.forEach((x, i) => { if (x._rank >= 100) console.log(rowText(x, i, keys)); }); }
+  else if (rest > 0) console.log(`Other: ${rest} more providers from the models.dev catalogue. Search: search <name>  |  everything: list all`);
 }
+async function cmdSearch(q) {
+  if (!q) die('Usage: search <text>'); await ensureCatalog(); const keys = readJson(F.keys, {}); const all = providers();
+  const hits = all.map((x, i) => ({ x, i, s: Math.max(matchScore(x.name, q), matchScore(x.id || '', q)) })).filter((h) => h.s > 0).sort((a, b) => b.s - a.s || a.i - b.i).slice(0, 15);
+  if (!hits.length) return console.log(`No provider matches "${q}". Custom endpoint: use <name> <model> --openai <URL>`);
+  hits.forEach((h) => console.log(rowText(h.x, h.i, keys)));
+}
+function cmdRecent() { const d = readJson(F.recent, { recent: [] }); if (!d.recent?.length) return console.log('No recent models yet.'); d.recent.slice(0, 5).forEach((r) => console.log(`${r.provider} | ${r.model}`)); }
+async function cmdRefresh(arg) { const r = await ensureCatalog(arg === 'force'); console.log(r.ok ? (r.cached ? 'Catalogue is fresh (under an hour old).' : 'Catalogue updated.') : `Catalogue not updated (${r.reason}).`); }
 async function cmdForget(q) {
   const keys = readJson(F.keys, {});
   if (!q) die('Usage: forget <provider> | forget all');
@@ -198,12 +219,28 @@ async function cmdForget(q) {
   if (active) await cmdOff();
   console.log(`Deleted the ${name} key.${active ? ' It was the active provider, so Claude Code is back on your own account.' : ''} To add a new one, pick it with /connect and type /connect-key <key>.`);
 }
-async function cmdKeys() { const keys = readJson(F.keys, {}); providers().forEach((x, i) => console.log(`${i + 1}) ${x.name}: ${keys[x.name] ? `key SAVED (${fingerprint(keys[x.name])})` : 'no key'}`)); }
+async function cmdKeys() {
+  const keys = readJson(F.keys, {}); const seen = new Set(); let n = 0;
+  providers().forEach((x, i) => { const e = envKey(x); if (keys[x.name]) { console.log(`${i + 1}) ${x.name}: key SAVED (${fingerprint(keys[x.name])})`); n++; } else if (e) { console.log(`${i + 1}) ${x.name}: key from environment variable $${e.from}`); n++; } seen.add(x.name); });
+  for (const k of Object.keys(keys)) if (!seen.has(k)) { console.log(`-) ${k}: key SAVED (${fingerprint(keys[k])})`); n++; }
+  if (!n) console.log('No keys saved yet.');
+}
 
-async function cmdModels(q) {
+async function cmdModels(q, ...more) {
+  await ensureCatalog();
   const p = findPreset(q); if (!p) die('No such provider.');
-  const key = getKey(p.name); if (!key) die(`NO_KEY: ${p.name} needs a key (pending + /connect-key).`);
-  if (p.model) console.log(`RECOMMENDED (provider's official): ${p.model}`);
+  const showAll = more.includes('--all'); const query = more.filter((a) => !a.startsWith('--')).join(' ');
+  const ml = modelList(p, { all: showAll });
+  const def = p.model || (ml ? defaultModel(ml.rows) : '');
+  if (def) console.log(`RECOMMENDED: ${def}`);
+  if (ml && ml.rows.length) { // catalogue data: no key needed, free models first (like OpenCode's picker)
+    let rows = ml.rows; if (query) rows = rows.filter((r) => Math.max(matchScore(r.id, query), matchScore(r.name, query)) > 0);
+    rows.slice(0, 40).forEach((r) => console.log(`${r.id}  ${r.name}${r.free ? '  [FREE]' : ''}${r.ctx ? `  ${Math.round(r.ctx / 1000)}k ctx` : ''}`));
+    if (rows.length > 40) console.log(`... and ${rows.length - 40} more (narrow it: models ${q} <text>)`);
+    if (ml.hidden) console.log(`(${ml.hidden} model(s) without tool calling are hidden because Claude Code needs tools; add --all to show them)`);
+    return;
+  }
+  const key = keyOf(p, p.name); if (!key) die(`NO_KEY: ${p.name} needs a key (pending + /connect-key).`);
   const ids = p.bridge ? await listModelsUp(p.bridge.upstream, key) : await listModels(p.base_url || 'https://api.anthropic.com', key, p.auth || 'bearer');
   if (!ids.length) return console.log('(the service gives no model list; type the model name yourself)');
   const rest = ids.filter((m) => !isFree(m));
@@ -219,12 +256,12 @@ async function cmdUse(args) {
   let model = '', urlArg = '', openai = '';
   for (let i = 1; i < args.length; i++) { if (args[i] === '--url') urlArg = args[++i] || ''; else if (args[i] === '--openai') openai = args[++i] || ''; else model = args[i]; }
   const p = findPreset(q); const name = p ? p.name : q;
-  let url = urlArg || (p?.base_url ?? ''); const auth = p?.auth || 'bearer'; model = model || p?.model || '';
+  let url = urlArg || (p?.base_url ?? ''); const auth = p?.auth || 'bearer'; model = model || p?.model || (p && modelList(p) ? defaultModel(modelList(p).rows) : '');
   const extra = { ...(p ? p.env || {} : ADVISOR_OFF) };
   let bridge = p?.bridge ? { upstream: p.bridge.upstream, port: p.bridge.port || 18741 } : null;
   if (openai) bridge = { upstream: openai, port: 18741 };
   if (!url && auth !== 'api_key' && !bridge) die('A URL is required: --url https://... (Anthropic format) or --openai https://... (OpenAI format)');
-  const key = getKey(name); if (!key) die(`NO_KEY: no key for ${name}. The user must enter it: run pending "${name}", then the user types /connect-key <key>`);
+  const key = keyOf(p, name); if (!key) die(`NO_KEY: no key for ${name}. The user must enter it: run pending "${name}", then the user types /connect-key <key>`);
   if (bridge && !model) die(`A model name is required: use "${name}" <model>`);
   let useKey = key, baseUrl = url, useAuth = auth;
   await bridgeStop();
@@ -233,6 +270,7 @@ async function cmdUse(args) {
   const r = await probe(baseUrl || 'https://api.anthropic.com', useKey, model || 'claude-sonnet-4-5', useAuth);
   if (r.status !== 200) { await bridgeStop(); die(`Check failed: HTTP ${r.status} ${r.body}\nNothing was written.`); }
   applySettings({ name, url: baseUrl, key: useKey, auth: useAuth, model, small: p?.small_model, extra });
+  if (model) recordRecent(name, model);
   console.log(`OK: ${name}${model ? ` (model: ${model})` : ''} — check passed. The conversation can continue in the same window.`);
   if (bridge) console.log(`Bridge running (127.0.0.1:${bridge.port} → ${host(bridge.upstream)}). If it stops: ensure`);
   console.log('Geri qaytarmaq: off');
@@ -250,7 +288,7 @@ async function cmdStatus() {
 async function cmdEnsure() {
   const b = readJson(F.bridge, null); if (!b) return; // no bridge in use: silent
   if (await bridgeAlive()) return;
-  const key = getKey(b.name); if (!key) die(`NO_KEY: ${b.name}`);
+  const key = keyOf(findPreset(b.name), b.name); if (!key) die(`NO_KEY: ${b.name}`);
   try { fs.unlinkSync(F.bridge); } catch { /* */ }
   await bridgeStart({ name: b.name, upstream: b.upstream, port: b.port, model: b.model, key, token: b.token });
   console.log(`Bridge restored (port ${b.port}).`);
@@ -272,10 +310,10 @@ function setupOne(name, quiet) {
   fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.writeFileSync(dest, body);
   if (!quiet) console.log(`Written: ${dest} (bare /connect)`);
 }
-async function cmdStartup() { try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } await cmdEnsure().catch(() => {}); }
+async function cmdStartup() { try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } await cmdEnsure().catch(() => {}); }
 
 const HELP = `connect — point Claude Code at another model/provider (in Claude Code: /connect)
-  list [free] | keys | forget <p|all> | models <p> | pending <p> | key <p> | scrub | use <p> [model] [--url U|--openai U] | status | ensure | off`;
+  list [free|all] | search <text> | recent | refresh | keys | forget <p|all> | models <p> [text] [--all] | pending <p> | key <p> | scrub | use <p> [model] [--url U|--openai U] | status | ensure | off`;
 
 const [cmd, ...rest] = process.argv.slice(2);
 try {
@@ -283,7 +321,10 @@ try {
     case 'list': await cmdList(rest[0]); break;
     case 'forget': await cmdForget(rest[0]); break;
     case 'keys': await cmdKeys(); break;
-    case 'models': await cmdModels(rest[0]); break;
+    case 'models': await cmdModels(rest[0], ...rest.slice(1)); break;
+    case 'search': await cmdSearch(rest.join(' ')); break;
+    case 'recent': cmdRecent(); break;
+    case 'refresh': await cmdRefresh(rest[0]); break;
     case 'use': await cmdUse(rest); break;
     case 'key': { const p = findPreset(rest[0]); const name = p ? p.name : rest[0]; if (!name) die('Usage: key <provider>'); const k = normalizeKey(await readSecret(`Key for ${name} (input hidden): `)); if (!k) die('The key is empty.'); putKey(name, k); console.log(`Saved: ${name} (${fingerprint(k)}).${keyWarning(name, k)}`); break; }
     case 'pending': cmdPending(rest[0], rest[1]); break;

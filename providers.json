@@ -2,6 +2,7 @@
   "_note": "Entries marked works were tested with a real key (simple prompt + file creation/command run). The rest were written from memory and are NOT TESTED YET.",
   "providers": [
     {
+      "id": "google",
       "name": "Gemini (Google)",
       "base_url": "",
       "bridge": {
@@ -17,6 +18,7 @@
       }
     },
     {
+      "id": "openai",
       "name": "OpenAI (GPT)",
       "base_url": "",
       "bridge": {
@@ -32,6 +34,7 @@
       }
     },
     {
+      "id": "deepseek",
       "name": "DeepSeek",
       "base_url": "https://api.deepseek.com/anthropic",
       "model": "deepseek-flash[1m]",
@@ -50,6 +53,7 @@
       "source": "https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code/"
     },
     {
+      "id": "anthropic",
       "name": "Anthropic (your own API key)",
       "base_url": "",
       "auth": "api_key",
@@ -59,6 +63,7 @@
       "status": "works (2026-12-18, claude-haiku-5-5, coding task tested)"
     },
     {
+      "id": "openrouter",
       "name": "OpenRouter",
       "base_url": "https://openrouter.ai/api",
       "model": "",
@@ -70,6 +75,7 @@
       }
     },
     {
+      "id": "groq",
       "name": "Groq (free tier)",
       "base_url": "",
       "bridge": {
@@ -85,6 +91,7 @@
       }
     },
     {
+      "id": "cerebras",
       "name": "Cerebras (free tier)",
       "base_url": "",
       "bridge": {
@@ -100,6 +107,7 @@
       }
     },
     {
+      "id": "mistral",
       "name": "Mistral (free tier)",
       "base_url": "",
       "bridge": {
@@ -115,6 +123,7 @@
       }
     },
     {
+      "id": "nvidia",
       "name": "NVIDIA NIM (free credits)",
       "base_url": "",
       "bridge": {
@@ -130,6 +139,7 @@
       }
     },
     {
+      "id": "moonshotai",
       "name": "Moonshot Kimi",
       "base_url": "https://api.moonshot.ai/anthropic",
       "model": "",
@@ -141,6 +151,7 @@
       }
     },
     {
+      "id": "zai",
       "name": "Z.ai GLM",
       "base_url": "https://api.z.ai/api/anthropic",
       "model": "",
