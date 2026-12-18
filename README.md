@@ -11,6 +11,8 @@ codetor-provider off      # köhnə ayarlara qayıt
 
 Claude Code-da `/provider` əmri və `provider-setup` skili də gəlir.
 
+Siyahıda həm üçüncü tərəf provayderlər, həm də **Anthropic-in öz API açarı** var.
+
 ## Necə işləyir
 `~/.claude/settings.json`-dakı `env` bölməsinə `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (və istəyə görə `ANTHROPIC_MODEL`) yazır. Köhnə dəyərlər `codetor-provider.json`-da saxlanır, `off` onları bərpa edir. Ayarlar faylı 600 icazə ilə yazılır, ilk dəyişiklikdən əvvəl yedək alınır.
 

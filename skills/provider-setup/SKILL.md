@@ -18,6 +18,10 @@ Claude Code `ANTHROPIC_BASE_URL` + açar ayarına baxır. `codetor-provider` bun
 - `codetor-provider off` — köhnə ayarlara qayıdır (Anthropic).
 - `codetor-provider list` — hazır provayderlər.
 
+## Anthropic-in öz API açarı
+- Siyahıda "Anthropic (öz API açarın)" var: açar `ANTHROPIC_API_KEY` kimi yazılır, ünvan dəyişmir. Claude abunəsi (`/login`) əvəzinə API açarı ilə işləmək üçündür; ödəniş API hesabından gedir.
+- Aktiv rejimi `/status` ilə yoxla ("Anthropic base URL" sətri).
+
 ## Məhdudiyyətlər (istifadəçiyə düzgün de)
 - Server **Anthropic formatında** (`/v1/messages`) cavab verməlidir. GPT və Gemini bu formatda danışmır: aralarına çevirici proksi (məs. LiteLLM) qoyulur.
 - Claude Code Claude üçün yazılıb. Başqa modellərdə fayl redaktəsi və əmr çağırışları pis işləyə bilər. "Hər modeldə işləyir" demə.
