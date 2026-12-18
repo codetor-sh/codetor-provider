@@ -9,7 +9,7 @@ codetor-provider status
 codetor-provider off      # köhnə ayarlara qayıt
 ```
 
-Claude Code-da `/provider` əmri və `provider-setup` skili də gəlir.
+Claude Code-da `/connect` əmri və `provider-setup` skili də gəlir.
 
 Siyahıda həm üçüncü tərəf provayderlər, həm də **Anthropic-in öz API açarı** var.
 

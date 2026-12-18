@@ -1,10 +1,10 @@
 {
   "_qeyd": "Ünvanlar yaddaşdan yazılıb və HƏLƏ SINANMAYIB. Hər birini real açarla yoxla, sonra status-u 'işləyir' et.",
   "providers": [
-    {"name": "Anthropic (öz API açarın)", "base_url": "", "auth": "api_key", "model": "", "small_model": "", "status": "yoxlanmayıb"},
-    {"name": "OpenRouter",    "base_url": "https://openrouter.ai/api",            "model": "", "small_model": "", "status": "yoxlanmayıb"},
-    {"name": "DeepSeek",      "base_url": "https://api.deepseek.com/anthropic",   "model": "deepseek-chat", "small_model": "deepseek-chat", "status": "yoxlanmayıb"},
-    {"name": "Moonshot Kimi", "base_url": "https://api.moonshot.ai/anthropic",    "model": "", "small_model": "", "status": "yoxlanmayıb"},
-    {"name": "Z.ai GLM",      "base_url": "https://api.z.ai/api/anthropic",       "model": "", "small_model": "", "status": "yoxlanmayıb"}
+    {"name": "Anthropic (öz API açarın)", "base_url": "", "auth": "api_key", "model": "", "small_model": "", "tier": "paid", "status": "yoxlanmayıb"},
+    {"name": "OpenRouter",    "base_url": "https://openrouter.ai/api",            "model": "", "small_model": "", "tier": "paid+free", "status": "yoxlanmayıb"},
+    {"name": "DeepSeek",      "base_url": "https://api.deepseek.com/anthropic",   "model": "deepseek-chat", "small_model": "deepseek-chat", "tier": "paid", "status": "yoxlanmayıb"},
+    {"name": "Moonshot Kimi", "base_url": "https://api.moonshot.ai/anthropic",    "model": "", "small_model": "", "tier": "paid", "status": "yoxlanmayıb"},
+    {"name": "Z.ai GLM",      "base_url": "https://api.z.ai/api/anthropic",       "model": "", "small_model": "", "tier": "paid", "status": "yoxlanmayıb"}
   ]
 }

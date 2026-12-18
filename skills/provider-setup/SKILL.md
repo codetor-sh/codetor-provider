@@ -16,7 +16,9 @@ Claude Code `ANTHROPIC_BASE_URL` + açar ayarına baxır. `codetor-provider` bun
 - `codetor-provider` — seç, ünvan/model/açar yaz, test sorğusu göndərilir, sonra yazılır.
 - `codetor-provider status` — hazırda nə aktivdir (açar göstərilmir).
 - `codetor-provider off` — köhnə ayarlara qayıdır (Anthropic).
-- `codetor-provider list` — hazır provayderlər.
+- `codetor-provider list` — hazır provayderlər (pullu/pulsuz etiketi ilə).
+
+Siyahıda modellər `FREE` ilə işarələnir (adı `-free` və ya `:free` ilə bitənlər). Bu etiket adlandırmaya əsaslanır, servisin pulsuzluq şərtlərini yoxlamır: şərtləri provayderin sənədindən oxu.
 
 ## Anthropic-in öz API açarı
 - Siyahıda "Anthropic (öz API açarın)" var: açar `ANTHROPIC_API_KEY` kimi yazılır, ünvan dəyişmir. Claude abunəsi (`/login`) əvəzinə API açarı ilə işləmək üçündür; ödəniş API hesabından gedir.

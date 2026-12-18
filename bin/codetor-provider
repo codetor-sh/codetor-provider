@@ -1,5 +1,5 @@
 #!/bin/sh
-# codetor-provider — Claude Code-u Anthropic-dən başqa servisə (öz serverin, DeepSeek, OpenRouter, LiteLLM...) yönəldir.
+# codetor-provider (Claude Code-da: /connect) — Claude Code-u Anthropic-dən başqa servisə (öz serverin, DeepSeek, OpenRouter, LiteLLM...) yönəldir.
 # İstifadə: codetor-provider [set|status|off|list|test]
 # Açar gizli sahədə yazılır: ekranda, söhbətdə və əmr sətrində görünmür.
 set -eu
@@ -42,7 +42,7 @@ run_json() { CP_SETTINGS="$SETTINGS" CP_STATE="$STATE" CP_OP="$1" json_apply; }
 
 presets_list() { [ -f "$PRESETS" ] && node -e '
   const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
-  p.providers.forEach((x,i)=>console.log((i+1)+") "+x.name+"  "+x.base_url+"  ["+x.status+"]"));' "$PRESETS"; }
+  p.providers.forEach((x,i)=>console.log((i+1)+") "+x.name+"  "+(x.base_url||"api.anthropic.com")+"  ["+(x.tier||"?")+" · "+x.status+"]"));' "$PRESETS"; }
 preset_field() { node -e '
   const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).providers[Number(process.argv[2])-1];
   console.log(p?String(p[process.argv[3]]||""):"")' "$PRESETS" "$1" "$2"; }
@@ -73,6 +73,14 @@ cmd_off() {
   run_json off; echo "Geri qaytarıldı: Claude Code yenə Anthropic ilə işləyir."
 }
 
+# Modellər: GET /v1/models (Anthropic və OpenRouter/LiteLLM kimi uyğun servislərdə var). Alınmasa boş qaytarır.
+list_models() { # $1 url  $2 key  $3 auth
+  if [ "${3:-bearer}" = "api_key" ]; then hdr=$(printf 'header = "x-api-key: %s"\n' "$2")
+  else hdr=$(printf 'header = "Authorization: Bearer %s"\nheader = "x-api-key: %s"\n' "$2" "$2"); fi
+  printf '%s\n' "$hdr" | curl -sS -m 20 -K - -H 'anthropic-version: 2023-06-01' "${1%/}/v1/models?limit=100" 2>/dev/null |
+  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{(JSON.parse(s).data||[]).forEach(m=>console.log(m.id))}catch{}})'
+}
+
 cmd_set() {
   mkdir -p "$CFG_DIR"
   echo "Provayder seç:"; presets_list 2>/dev/null || true
@@ -86,18 +94,28 @@ cmd_set() {
   if [ -z "$url" ] && [ "$auth" = "bearer" ]; then printf 'API ünvanı (https://...): '; read -r url; fi
   probe_url=${url:-https://api.anthropic.com}
   case "$probe_url" in https://*|http://127.0.0.1*|http://localhost*) ;; *) die "Ünvan https:// ilə başlamalıdır (yalnız lokal test üçün http://127.0.0.1).";; esac
-  printf 'Model [%s]: ' "${model:-boş buraxsan Claude Code seçir}"; read -r m; [ -n "$m" ] && model=$m
   printf 'Açar (yazdığın görünməyəcək): '
   stty -echo 2>/dev/null || true; read -r key; stty echo 2>/dev/null || true; echo
   [ -n "$key" ] || die "Açar boşdur."
+  ids=$(list_models "$probe_url" "$key" "$auth" || true)
+  if [ -n "$ids" ]; then
+    echo "Modellər (FREE = pulsuz):"
+    printf '%s\n' "$ids" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const a=s.split("\n").filter(Boolean);
+      a.slice(0,60).forEach((m,i)=>console.log(String(i+1).padStart(3)+") "+m+(/(-|:)free$/i.test(m)?"   [FREE]":"")));
+      if(a.length>60)console.log("    ... və daha "+(a.length-60)+" model (adını əl ilə yaza bilərsən)")})'
+  fi
+  printf 'Model nömrəsi və ya adı [%s]: ' "${model:-boş buraxsan Claude Code seçir}"; read -r m
+  if [ -n "$m" ]; then
+    case "$m" in *[!0-9]*) model=$m ;; *) pick=$(printf '%s\n' "$ids" | sed -n "${m}p"); [ -n "$pick" ] && model=$pick || model=$m ;; esac
+  fi
   [ -f "$SETTINGS" ] && [ ! -f "$BACKUP" ] && cp "$SETTINGS" "$BACKUP"
   code=$(probe "$probe_url" "$key" "${model:-claude-sonnet-4-5}" "$auth")
   if [ "$code" = "200" ]; then echo "Yoxlama: işləyir (HTTP 200)."
-  else printf 'Yoxlama: HTTP %s.' "$code"; head -c 300 /tmp/.cp_probe.$$ 2>/dev/null | tr -d '\r'; echo
+  else printf 'Yoxlama: HTTP %s. ' "$code"; head -c 300 /tmp/.cp_probe.$$ 2>/dev/null | tr -d '\r'; echo
        printf 'Yenə də yazılsın? [y/N] '; read -r a; [ "$a" = "y" ] || { rm -f /tmp/.cp_probe.$$; die "Yazılmadı."; }; fi
   rm -f /tmp/.cp_probe.$$
   CP_AUTH="$auth" CP_URL="$url" CP_KEY="$key" CP_MODEL="$model" CP_SMALL="$small" CP_NAME="$name" run_json set
-  echo "Yazıldı. Claude Code-u yenidən aç. Geri qaytarmaq: codetor-provider off"
+  echo "Yazıldı${model:+ (model: $model)}. Claude Code-u yenidən aç. Geri qaytarmaq: codetor-provider off"
 }
 
 case "${1:-set}" in
