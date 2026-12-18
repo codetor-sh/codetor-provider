@@ -215,7 +215,7 @@ const server = http.createServer(async (req, res) => {
       if (oreq.stream) return await streamResponse(up, res, oreq.model);
       return sendJson(res, 200, convertResponse(await up.json(), oreq.model));
     }
-    sendError(res, 404, `yol yoxdur: ${url.pathname}`);
+    sendError(res, 404, `no such path: ${url.pathname}`);
   } catch (e) {
     if (!res.headersSent) sendError(res, 502, `bridge error: ${e.message}`); else res.end();
   }

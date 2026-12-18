@@ -1,0 +1,19 @@
+// State contract of the in-terminal /connect dialog (hooks/connect-ui.tsx).
+export type Provider = { n: number; name: string; id: string; popular: boolean; hasKey: boolean; free: boolean; tested: boolean; active: boolean };
+export type ModelRow = { id: string; name: string; free: boolean; ctx: number };
+export type DialogState = {
+  screen: 'providers' | 'key' | 'models' | 'busy';
+  query: string;
+  providers: Provider[];
+  active: string;
+  provider: string;
+  models: ModelRow[];
+  def: string;
+  note: string;
+};
+
+declare module 'claude-code' {
+  interface PluginState {
+    connect: { dialog: Shaped<DialogState> };
+  }
+}

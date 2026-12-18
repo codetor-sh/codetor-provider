@@ -1,0 +1,190 @@
+// /connect as an in-terminal dialog, like OpenCode: a dark box with a search field,
+// Popular / Other providers, an "API key" field, then the model list with Free marks.
+// The key is typed into the dialog's field: it goes to the plugin only, never to the model or the chat.
+// Older Claude Code builds without plugin modules keep the commands/connect.md flow.
+import { atom, read, update } from 'claude-code'
+import type { Register } from 'claude-code'
+
+import type { DialogState, ModelRow, Provider } from '../types'
+
+const PANE = 'connect'
+const LIST_ROWS = 12
+const EMPTY: DialogState = { screen: 'providers', query: '', providers: [], active: '', provider: '', models: [], def: '', note: '' }
+const dialog = atom({ plugin: 'connect', key: 'dialog' } as const, EMPTY, { shape: 'dialog-1' })
+
+const score = (text: string, q: string) => {
+  const t = text.toLowerCase(), s = q.toLowerCase().trim()
+  if (!s) return 1
+  if (t.startsWith(s)) return 3
+  if (t.includes(s)) return 2
+  let i = 0
+  for (const ch of t) if (ch === s[i]) i++
+  return i === s.length ? 1 : 0
+}
+const kTokens = (n: number) => (n >= 1000000 ? `${Math.round(n / 100000) / 10}M` : n ? `${Math.round(n / 1000)}K` : '')
+
+async function cli($: any, args: string[], stdin?: string) {
+  const r = await $.process.run(['node', `${$.plugin.root}/cli/connect.mjs`, ...args], { timeoutMs: 120000, ...(stdin === undefined ? {} : { stdin }) })
+  return { ok: r.exitCode === 0, out: String(r.stdout + (r.stderr ? `\n${r.stderr}` : '')).trim() }
+}
+function set($: any, patch: Partial<DialogState>) { return update($, dialog, s => ({ ...s, ...patch })) }
+// A new screen drops the element that held the keys: take the keyboard back and put it on the screen's field.
+async function show($: any, patch: Partial<DialogState>, field: string) {
+  await set($, patch)
+  await $.ui.open({ id: PANE, title: 'Connect a provider', focus: true, closeOnEscape: true, holdToasts: true })
+  try { await $.ui.focus({ requestId: PANE, key: field }) } catch {}
+}
+async function finish($: any, text: string) {
+  await $.ui.close({ id: PANE })
+  $.ui.log(`connect: ${text.split('\n').filter(Boolean).slice(0, 4).join('  ')}`)
+  await set($, EMPTY)
+}
+
+async function openDialog($: any, preselect?: string) {
+  const r = await cli($, ['json', 'providers'])
+  if (!r.ok) return { text: `could not read the provider list.\n${r.out}`, isTextDisplayOnly: true as const }
+  const j = JSON.parse(r.out)
+  await set($, { ...EMPTY, providers: j.providers, active: j.active })
+  const opened = await $.ui.open({ id: PANE, title: 'Connect a provider', focus: true, closeOnEscape: true, holdToasts: true, rows: LIST_ROWS + 9 })
+  if (!opened.isPlaced) return { text: `The dialog could not open here (${opened.reason}). Type /connect with a provider name instead.`, isTextDisplayOnly: true as const }
+  if (preselect) {
+    const p = (j.providers as Provider[]).find(x => score(x.name, preselect) >= 2 || x.id === preselect)
+    if (p) await choose($, p)
+  }
+  return { text: 'Choose a provider in the dialog (Esc closes it).', isTextDisplayOnly: true as const }
+}
+
+async function choose($: any, p: Provider) {
+  if (!p.hasKey) return show($, { screen: 'key', provider: p.name, query: '', note: '' }, 'apikey')
+  return loadModels($, p.name)
+}
+async function loadModels($: any, name: string) {
+  await set($, { screen: 'busy', provider: name, note: 'Loading models…' })
+  const r = await cli($, ['json', 'models', name])
+  if (!r.ok) return show($, { screen: 'providers', note: r.out.split('\n')[0] }, 'search')
+  const j = JSON.parse(r.out)
+  if (!j.rows.length) return connect($, name, j.def || '')
+  return show($, { screen: 'models', models: j.rows, def: j.def, query: '', note: '' }, 'msearch')
+}
+async function saveKey($: any, raw: string) {
+  const key = raw.trim()
+  if (!key) return
+  const s = await read($, dialog)
+  await set($, { screen: 'busy', note: 'Saving the key…' })
+  const r = await cli($, ['key', s.provider], `${key}\n`)
+  if (!r.ok) return show($, { screen: 'key', note: r.out.split('\n')[0] }, 'apikey')
+  return loadModels($, s.provider)
+}
+async function connect($: any, name: string, model: string) {
+  await set($, { screen: 'busy', note: `Connecting ${name}${model ? ` (${model})` : ''}… checking the key` })
+  const r = await cli($, ['use', name, ...(model ? [model] : [])])
+  if (!r.ok) {
+    // a rejected key is not kept: forget it and ask again
+    if (/HTTP 40[13]|invalid|unauthor|api key/i.test(r.out)) {
+      await cli($, ['forget', name])
+      return show($, { screen: 'key', provider: name, note: 'The key was rejected. Paste a valid key.' }, 'apikey')
+    }
+    return show($, { screen: 'models', note: r.out.split('\n')[0].slice(0, 160) }, 'msearch')
+  }
+  return finish($, r.out)
+}
+
+async function handle($: any, e: any, next: any) {
+  const args = String(e.args || '').trim()
+  if (/^(off|claude|status)$/i.test(args)) {
+    const r = await cli($, args.toLowerCase() === 'status' ? ['status'] : ['off'])
+    return { text: r.out, isTextDisplayOnly: true as const }
+  }
+  if (args && /\s/.test(args)) return next(e) // "forget x", "<provider> <model>" and other forms keep the text flow
+  return openDialog($, args || undefined)
+}
+export const register: Register = on => {
+  on('command.run', { command: 'connect' }, handle)
+  on('command.run', { command: 'connect:connect' }, handle)
+
+  on('ui.close', { requestId: PANE }, async ($, e, next) => {
+    await set($, EMPTY)
+    return next(e)
+  })
+
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Text, Button, Input } = $.ui.resolve(e) as any
+    const s = await read($, dialog)
+    const head = (title: string) => (
+      <Box justifyContent="space-between">
+        <Text bold>{title}</Text>
+        <Text dimColor>esc</Text>
+      </Box>
+    )
+    const note = s.note ? <Text color="warning">{s.note}</Text> : <Text> </Text>
+
+    if (s.screen === 'busy') return <Box flexDirection="column" paddingX={2}>{head(s.provider ? `Connect ${s.provider}` : 'Connect a provider')}<Text dimColor>{s.note}</Text></Box>
+
+    if (s.screen === 'key') {
+      return (
+        <Box flexDirection="column" paddingX={2}>
+          {head(`Connect ${s.provider}`)}
+          <Text> </Text>
+          <Input key="apikey" label="API key " placeholder="paste the key and press Enter" submitLabel="Submit" autoFocus onSubmit={(v: string) => saveKey($, v)} />
+          <Text> </Text>
+          {note}
+          <Text dimColor>The key is stored on this computer only. It is not sent to the model or kept in the chat.</Text>
+        </Box>
+      )
+    }
+
+    if (s.screen === 'models') {
+      const rows = s.models
+        .map((m: ModelRow) => ({ m, sc: Math.max(score(m.id, s.query), score(m.name, s.query)) }))
+        .filter(x => x.sc > 0)
+        .sort((a, b) => b.sc - a.sc || Number(b.m.id === s.def) - Number(a.m.id === s.def) || Number(b.m.free) - Number(a.m.free))
+        .slice(0, LIST_ROWS)
+      return (
+        <Box flexDirection="column" paddingX={2}>
+          {head(`${s.provider} · models`)}
+          <Input key="msearch" placeholder="Search" autoFocus onInput={(v: string) => set($, { query: v })} onSubmit={() => rows[0] && connect($, s.provider, rows[0].m.id)} />
+          {note}
+          {rows.length === 0 && <Text dimColor>No model matches.</Text>}
+          {rows.map(({ m }) => (
+            <Button key={`m:${m.id}`} plain onPress={() => connect($, s.provider, m.id)}>
+              {m.name}
+              {m.free ? <Text color="success"> Free</Text> : ''}
+              <Text dimColor>{m.id !== m.name ? `  ${m.id}` : ''}{m.ctx ? `  · ${kTokens(m.ctx)}` : ''}{m.id === s.def ? '  · recommended' : ''}</Text>
+            </Button>
+          ))}
+          <Text dimColor>↑↓ move · enter select · esc close</Text>
+        </Box>
+      )
+    }
+
+    // providers
+    const hits = s.providers
+      .map((p: Provider) => ({ p, sc: Math.max(score(p.name, s.query), score(p.id, s.query)) }))
+      .filter(x => x.sc > 0)
+    const popular = hits.filter(x => x.p.popular).map(x => x.p)
+    const other = hits.filter(x => !x.p.popular).sort((a, b) => b.sc - a.sc).map(x => x.p)
+    const room = Math.max(0, LIST_ROWS - popular.length - 1)
+    const row = (p: Provider) => (
+      <Button key={`p:${p.name}`} plain onPress={() => choose($, p)}>
+        {p.name}
+        {p.active ? <Text color="success"> ● active</Text> : ''}
+        <Text dimColor>{p.hasKey ? '  ✓ key' : ''}{p.free ? '  · free models' : ''}</Text>
+      </Button>
+    )
+    const showClaude = score('claude your own account login', s.query) > 0
+    return (
+      <Box flexDirection="column" paddingX={2}>
+        {head('Connect a provider')}
+        <Input key="search" placeholder="Search" autoFocus onInput={(v: string) => set($, { query: v })} onSubmit={() => { const first = popular[0] || other[0]; if (first) choose($, first) }} />
+        {note}
+        {showClaude && <Button key="p:claude" plain onPress={async () => finish($, (await cli($, ['off'])).out)}>Claude <Text dimColor>your own account (/login), no key</Text>{s.active ? '' : <Text color="success"> ● active</Text>}</Button>}
+        {popular.length > 0 && <Text dimColor>Popular</Text>}
+        {popular.map(row)}
+        {other.length > 0 && room > 0 && <Text dimColor>Other ({other.length})</Text>}
+        {other.slice(0, room).map(row)}
+        {hits.length === 0 && <Text dimColor>No provider matches "{s.query}".</Text>}
+        <Text dimColor>type to search {s.providers.length} providers · ↑↓ move · enter select · esc close</Text>
+      </Box>
+    )
+  })
+}

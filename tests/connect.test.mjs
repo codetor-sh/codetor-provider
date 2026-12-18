@@ -105,6 +105,10 @@ try {
   r = await run(['keys'], '', { MOCKCAT_KEY: KEY }); assert.match(r.stdout, /Mock Cat: key from environment variable \$MOCKCAT_KEY/); assert.ok(!r.stdout.includes(KEY));
   r = await run(['use', 'mockcat'], '', { MOCKCAT_KEY: KEY }); assert.equal(r.status, 0, r.stderr + r.stdout); assert.match(r.stdout, /^OK: Mock Cat \(model: gpt-5-x\)/); assert.ok(!fs.readFileSync(SETTINGS, 'utf8').includes(KEY)); ok('use: key from the provider env var, default model picked, no key written to settings');
   r = await run(['recent']); assert.match(r.stdout, /Mock Cat \| gpt-5-x/); await run(['off']); ok('recent: last used model is remembered');
+  // data for the in-terminal dialog (hooks/connect-ui.tsx)
+  { r = await run(['json', 'providers']); assert.equal(r.status, 0, r.stderr); const j = JSON.parse(r.stdout); assert.ok(j.providers.some((x) => x.name === 'Mock Cat' && x.free !== undefined && 'hasKey' in x));
+    r = await run(['json', 'models', 'mockcat']); const m = JSON.parse(r.stdout); assert.equal(m.provider, 'Mock Cat'); assert.ok(m.rows.length > 0 && 'free' in m.rows[0]); assert.ok(!r.stdout.includes(KEY));
+    ok('json providers / json models for the dialog (no key in the output)'); }
   // the shipped providers.json must be valid and complete
   const shipped = JSON.parse(fs.readFileSync(path.join(path.dirname(CLI), '..', 'providers.json'), 'utf8')).providers;
   assert.ok(shipped.length >= 11 && shipped.some((x) => /free/i.test(x.tier)) && shipped.every((x) => x.name && x.status && (x.base_url || x.bridge || x.auth === 'api_key'))); ok('providers.json is valid JSON with complete entries');

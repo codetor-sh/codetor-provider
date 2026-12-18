@@ -20,8 +20,9 @@ claude plugin update connect@codetor
 ```
 
 ## Usage
-- `/connect` shows the list; pick a provider and a model.
-- If there is no key yet, type this inside Claude Code: `/connect-key <key>`. The plugin's hook intercepts the text before the model, stores it and blocks the prompt: the key never reaches the model and is scrubbed from the local logs. A fingerprint is shown after saving (first characters, last 4, length) so you can check you typed it right. If the key was waiting for a `/connect` choice, the switch happens right away.
+- `/connect` opens a dialog **inside the terminal**, like OpenCode's: a search field, Popular and Other providers, then an `API key` field (only when no key is saved yet), then the model list with `Free` marks and context sizes. Arrows move, Enter selects, Esc closes. The key typed into the dialog goes to the plugin only: it is never sent to the model and never written to the chat or its logs. As in OpenCode, the key is visible while you type it.
+- The dialog needs a Claude Code build with plugin modules (tested on 2.1.345). On older builds `/connect` falls back to a chat flow: Claude shows the list and you type the key as `/connect-key <key>`.
+- Chat fallback: type `/connect-key <key>`. The plugin's hook intercepts the text before the model, stores it and blocks the prompt: the key never reaches the model and is scrubbed from the local logs. A fingerprint is shown after saving (first characters, last 4, length) so you can check you typed it right. If the key was waiting for a `/connect` choice, the switch happens right away.
 - Popular providers come first, the rest are one search away: `/connect groq`, `/connect qwen`. Models are listed with free ones first (`[FREE]` = priced at zero in the catalogue), deprecated models and models without tool calling are hidden, and the last models you used are remembered.
 - A provider also counts as connected if its usual environment variable is set (for example `GROQ_API_KEY`), like in OpenCode.
 - `/connect gemini` is a shortcut. `/connect claude` returns to your own Claude account (no key needed). `/connect status` shows the current state, `/connect off` goes back, `/connect forget <provider>` (or `forget all`) deletes a saved key.
@@ -39,10 +40,10 @@ claude plugin update connect@codetor
 - Other models can be weaker than Claude at file edits and tool calls.
 - The translator stops when the computer restarts; it comes back at the next Claude Code launch.
 - Tested: Anthropic, DeepSeek, Gemini (`gemini-flash-latest`), OpenAI (`gpt-5.4`). Every other catalogue provider is untested; free models are often weaker at tool calls.
-- Claude Code cannot draw a pop-up window; the list is shown as paged choices plus search instead of OpenCode's single searchable dialog.
 - A bare `/connect` works through an ordinary command file the plugin writes on first launch (`~/.claude/commands/connect.md`); on the very first launch you can use `/connect:connect`.
 
 ## Tests
+- `claude plugin test .` runs the dialog tests (search, key field, model list, switch; the key reaches only the CLI's standard input).
 ```
 node tests/connect.test.mjs   # CLI: key store, switching, restore, key hook, log scrubbing, translator lifecycle
 node tests/bridge.test.mjs    # translator: text, streaming, tool calls, Gemini signature, no key leaks

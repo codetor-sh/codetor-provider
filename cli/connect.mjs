@@ -283,7 +283,7 @@ async function cmdUse(args) {
   if (model) recordRecent(name, model);
   console.log(`OK: ${name}${model ? ` (model: ${model})` : ''} — check passed. The conversation can continue in the same window.`);
   if (bridge) console.log(`Bridge running (127.0.0.1:${bridge.port} → ${host(bridge.upstream)}). If it stops: ensure`);
-  console.log('Geri qaytarmaq: off');
+  console.log('To go back: off');
 }
 
 async function cmdOff() { await bridgeStop(); console.log(restoreSettings() ? 'Restored: Claude Code works with Anthropic again.' : 'Already in default mode.'); }
@@ -322,8 +322,25 @@ function setupOne(name, quiet) {
 }
 async function cmdStartup() { try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } await cmdEnsure().catch(() => {}); }
 
+// Machine-readable data for the in-terminal /connect dialog (the mod in mod/connect-ui.tsx).
+async function cmdJson(what, q) {
+  await ensureCatalog();
+  if (what === 'providers') {
+    const keys = readJson(F.keys, {}); const st = readJson(F.state, {});
+    const out = providers().map((x, i) => ({ n: i + 1, name: x.name, id: x.id || '', popular: x._rank < 100, hasKey: !!(keys[x.name] || envKey(x)), free: !!(x.freeCount || /free/i.test(x.tier || '')), tested: /^works/.test(x.status || ''), active: st.name === x.name }));
+    return console.log(JSON.stringify({ active: st.name || '', model: st.model || '', providers: out }));
+  }
+  if (what === 'models') {
+    const p = findPreset(q); if (!p) die('No such provider.');
+    const ml = modelList(p); const def = p.model || (ml ? defaultModel(ml.rows) : '');
+    const rows = ml ? ml.rows.map((r) => ({ id: r.id, name: r.name, free: r.free, ctx: r.ctx })) : [];
+    return console.log(JSON.stringify({ provider: p.name, def, hasKey: !!keyOf(p, p.name), rows }));
+  }
+  die('Usage: json providers | json models <provider>');
+}
+
 const HELP = `connect — point Claude Code at another model/provider (in Claude Code: /connect)
-  list [free|all] | search <text> | recent | refresh | keys | forget <p|all> | models <p> [text] [--all] | pending <p> | key <p> | scrub | use <p> [model] [--url U|--openai U] | status | ensure | off`;
+  json providers | json models <p> | list [free|all] | search <text> | recent | refresh | keys | forget <p|all> | models <p> [text] [--all] | pending <p> | key <p> | scrub | use <p> [model] [--url U|--openai U] | status | ensure | off`;
 
 const [cmd, ...rest] = process.argv.slice(2);
 try {
@@ -332,6 +349,7 @@ try {
     case 'forget': await cmdForget(rest[0]); break;
     case 'keys': await cmdKeys(); break;
     case 'models': await cmdModels(rest[0], ...rest.slice(1)); break;
+    case 'json': await cmdJson(rest[0], rest.slice(1).join(' ')); break;
     case 'search': await cmdSearch(rest.join(' ')); break;
     case 'recent': cmdRecent(); break;
     case 'refresh': await cmdRefresh(rest[0]); break;

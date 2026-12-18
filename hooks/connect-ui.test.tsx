@@ -1,0 +1,93 @@
+import { expect, test } from 'claude-code/testing'
+
+const PANE = (surface: 'terminal' | 'desktop') => ({
+  plugin: 'connect', surface, component: 'Pane', requestId: 'connect',
+  props: { title: 'Connect a provider', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 22 }, view: {} },
+} as const)
+
+const PROVIDERS = {
+  active: '', model: '',
+  providers: [
+    { n: 1, name: 'Anthropic (your own API key)', id: 'anthropic', popular: true, hasKey: false, free: false, tested: true, active: false },
+    { n: 2, name: 'Gemini (Google)', id: 'google', popular: true, hasKey: false, free: true, tested: true, active: false },
+    { n: 3, name: 'DeepSeek', id: 'deepseek', popular: true, hasKey: true, free: false, tested: true, active: false },
+    { n: 4, name: 'Zeta Cloud', id: 'zeta', popular: false, hasKey: false, free: false, tested: false, active: false },
+  ],
+}
+const MODELS = { provider: 'Gemini (Google)', def: 'gemini-flash-latest', hasKey: true, rows: [
+  { id: 'gemini-pro-latest', name: 'Gemini Pro', free: false, ctx: 1048576 },
+  { id: 'gemini-flash-latest', name: 'Gemini Flash', free: true, ctx: 1048576 },
+] }
+const KEY = 'SECRET-test-key-0123456789'
+
+for (const surface of ['terminal', 'desktop'] as const) {
+  test(`dialog on ${surface}: search, key field, model list, switch; the key reaches only the CLI's stdin`, async ($, on) => {
+    const calls: { argv: string[]; stdin?: string }[] = []
+    const logs: string[] = []
+    let closed = 0
+    on('process.run', (_, e: any) => {
+      calls.push({ argv: e.argv, stdin: e.init?.stdin })
+      const a = e.argv.slice(2).join(' ')
+      const out = a === 'json providers' ? JSON.stringify(PROVIDERS)
+        : a.startsWith('json models') ? JSON.stringify(MODELS)
+        : a.startsWith('key ') ? 'Key saved (SECRET-…6789, 26 chars).'
+        : a.startsWith('use ') ? 'OK: Gemini (Google) (model: gemini-flash-latest) — check passed.'
+        : ''
+      return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    })
+    on('ui.open', () => ({ value: { isPlaced: true } }))
+    on('ui.focus', () => ({ value: undefined }))
+    on('ui.close', () => { closed++; return { value: undefined } })
+    on('ui.log', (_, e: any) => { logs.push(e.text); return { value: undefined } })
+
+    const r = await $.command.run({ command: 'connect' })
+    expect(r.text).toMatch(/Choose a provider/)
+
+    const ui = await $.ui.mount(PANE(surface))
+    expect((await ui.find({ type: 'Text', text: /^Popular$/ }))?.text).toBe('Popular')
+    expect(await ui.find({ type: 'Button', key: 'p:Zeta Cloud' })).toBeTruthy()
+
+    await ui.input({ key: 'search', text: 'gem', kind: 'change' })
+    expect(await ui.find({ type: 'Button', key: 'p:Zeta Cloud' })).toBeUndefined()
+
+    await ui.press({ key: 'p:Gemini (Google)' })
+    expect(await ui.find({ type: 'Input', key: 'apikey' })).toBeTruthy()
+
+    await ui.input({ key: 'apikey', text: `  ${KEY}  ` })
+    const keyCall = calls.find(c => c.argv.includes('key'))
+    expect(keyCall?.stdin).toBe(`${KEY}\n`)
+    expect(calls.every(c => !c.argv.join(' ').includes(KEY))).toBe(true)
+
+    expect(await ui.find({ type: 'Button', key: 'm:gemini-flash-latest' })).toBeTruthy()
+    await ui.press({ key: 'm:gemini-flash-latest' })
+    expect(calls.at(-1)?.argv.slice(2)).toEqual(['use', 'Gemini (Google)', 'gemini-flash-latest'])
+    expect(closed).toBe(1)
+    expect(logs.join('\n')).toMatch(/OK: Gemini/)
+    expect(logs.join('\n').includes(KEY)).toBe(false)
+    await ui.unmount()
+  })
+}
+
+test('a provider with a saved key skips the key field; off and status run without the dialog', async ($, on) => {
+  const calls: string[] = []
+  on('process.run', (_, e: any) => {
+    const a = e.argv.slice(2).join(' '); calls.push(a)
+    const out = a === 'json providers' ? JSON.stringify(PROVIDERS) : a.startsWith('json models') ? JSON.stringify({ ...MODELS, provider: 'DeepSeek' }) : a === 'off' ? 'Restored: Claude Code works with Anthropic again.' : 'Mode: default'
+    return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+    on('ui.focus', () => ({ value: undefined }))
+  on('ui.close', () => ({ value: undefined }))
+  on('ui.log', () => ({ value: undefined }))
+
+  await $.command.run({ command: 'connect' })
+  const ui = await $.ui.mount(PANE('terminal'))
+  await ui.press({ key: 'p:DeepSeek' })
+  expect(await ui.find({ type: 'Input', key: 'apikey' })).toBeUndefined()
+  expect(await ui.find({ type: 'Input', key: 'msearch' })).toBeTruthy()
+  await ui.unmount()
+
+  expect((await $.command.run({ command: 'connect', args: 'off' })).text).toMatch(/Restored/)
+  expect((await $.command.run({ command: 'connect', args: 'status' })).text).toMatch(/Mode/)
+  expect(calls).toContain('off')
+})
