@@ -95,16 +95,22 @@ async function bridgeStop() {
   if (b && pidAlive(b.pid) && await health(b.port)) { try { process.kill(b.pid); } catch { /* already gone */ } await sleep(300); }
   try { fs.unlinkSync(F.bridge); } catch { /* not present */ }
 }
-async function bridgeStart({ name, upstream, port, model, key, token }) {
+async function bridgeStart({ name, upstream, port, model, key, token, fixedPort = false }) {
   if (!fs.existsSync(BRIDGE_JS)) die('Bridge file not found (codetor-bridge.mjs).');
   fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
   token = token || crypto.randomBytes(16).toString('hex');
+  // another bridge (e.g. left over from a different config folder) may already answer on this port: never reuse it, its token is not ours
+  if (await health(port)) {
+    if (fixedPort) die(`Port ${port} is already used by another bridge. Run: off, then pick the provider again.`);
+    let free = 0; for (let q = port + 1; q <= port + 30 && !free; q++) if (!(await health(q))) free = q;
+    if (!free) die(`No free port near ${port} for the bridge.`); port = free;
+  }
   const out = fs.openSync(F.log, 'a', 0o600);
   const child = spawn(process.execPath, [BRIDGE_JS], { detached: true, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, BRIDGE_PORT: String(port), BRIDGE_TOKEN: token, BRIDGE_UPSTREAM: upstream, BRIDGE_KEY: key, BRIDGE_DEFAULT_MODEL: model } });
   child.unref();
   for (let i = 0; i < 50; i++) { if (await health(port) && pidAlive(child.pid)) break; if (i === 49) { try { process.kill(child.pid); } catch { /* */ } die(`Bridge did not start (port ${port} may be busy). Log: ${F.log}`); } await sleep(200); }
   writeJson(F.bridge, { name, upstream, port, model, token, pid: child.pid });
-  return token;
+  return { token, port };
 }
 
 // ---------- hidden input (terminal) ----------
@@ -265,7 +271,7 @@ async function cmdUse(args) {
   if (bridge && !model) die(`A model name is required: use "${name}" <model>`);
   let useKey = key, baseUrl = url, useAuth = auth;
   await bridgeStop();
-  if (bridge) { useKey = await bridgeStart({ name, ...bridge, model, key }); baseUrl = `http://127.0.0.1:${bridge.port}`; useAuth = 'bearer'; }
+  if (bridge) { const st = await bridgeStart({ name, ...bridge, model, key }); useKey = st.token; bridge.port = st.port; baseUrl = `http://127.0.0.1:${bridge.port}`; useAuth = 'bearer'; }
   if (baseUrl && !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost))/.test(baseUrl)) { await bridgeStop(); die('The URL must start with https://.'); }
   const r = await probe(baseUrl || 'https://api.anthropic.com', useKey, model || 'claude-sonnet-4-5', useAuth);
   if (r.status !== 200) { await bridgeStop(); die(`Check failed: HTTP ${r.status} ${r.body}\nNothing was written.`); }
@@ -290,7 +296,7 @@ async function cmdEnsure() {
   if (await bridgeAlive()) return;
   const key = keyOf(findPreset(b.name), b.name); if (!key) die(`NO_KEY: ${b.name}`);
   try { fs.unlinkSync(F.bridge); } catch { /* */ }
-  await bridgeStart({ name: b.name, upstream: b.upstream, port: b.port, model: b.model, key, token: b.token });
+  await bridgeStart({ name: b.name, upstream: b.upstream, port: b.port, model: b.model, key, token: b.token, fixedPort: true });
   console.log(`Bridge restored (port ${b.port}).`);
 }
 

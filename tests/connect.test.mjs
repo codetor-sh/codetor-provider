@@ -128,6 +128,10 @@ try {
   r = await run(['scrub']); assert.match(r.stdout, /Scrubbed: 2/); for (const f of [path.join(proj, 's.jsonl'), path.join(CFG, 'history.jsonl')]) { const c = fs.readFileSync(f, 'utf8'); assert.ok(!c.includes(KEY)); assert.equal(c.length, line.length); assert.ok(c.includes('another line')); }
   ok('scrub: key removed from logs and history, length and other content kept');
 
+  // a foreign bridge already on the port must not be reused (its token is not ours)
+  { const ghost = http.createServer((q, s2) => { s2.writeHead(200, { 'content-type': 'application/json' }); s2.end('{"ok":true}'); }); await new Promise((res) => ghost.listen(BR_PORT, '127.0.0.1', res));
+    r = await run(['use', 'mockbridged']); assert.equal(r.status, 0, r.stderr + r.stdout); assert.notEqual(settings().env.ANTHROPIC_BASE_URL, `http://127.0.0.1:${BR_PORT}`); assert.match(settings().env.ANTHROPIC_BASE_URL, /127\.0\.0\.1:\d+/);
+    await run(['off']); await new Promise((res) => ghost.close(res)); ok('bridge: a port already answering is never reused, the next free port is taken'); }
   // bridge
   r = await run(['use', 'mockbridged']); assert.equal(r.status, 0, r.stderr + r.stdout); assert.match(r.stdout, /Bridge running/); assert.ok(await bridgeUp());
   e = settings().env; assert.equal(e.ANTHROPIC_BASE_URL, `http://127.0.0.1:${BR_PORT}`); assert.notEqual(e.ANTHROPIC_AUTH_TOKEN, KEY); assert.ok(!fs.readFileSync(SETTINGS, 'utf8').includes(KEY)); ok('bridge: starts, no real key in settings');

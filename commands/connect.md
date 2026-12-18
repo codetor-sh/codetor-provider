@@ -20,7 +20,7 @@ Tool: `node "${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs" <command>`. Commands: `list 
 
 **Argument `claude`** (or "subscription", "login"): run `use claude`, ask nothing else, ask for no key. This returns to the user's own Claude account.
 
-**Argument is a provider** (e.g. `gemini` or `gemini gemini-flash-latest`): run `use <arguments>` directly. If the output starts with `NO_KEY`, do step 3.
+**Argument is a provider** (e.g. `gemini` or `gemini gemini-flash-latest`): do NOT ask which model unless the user gave none AND a key is already saved; just run `use <arguments>`. If the output starts with `NO_KEY`, immediately run `pending "<name>" "<model if the user gave one, else empty>"` (an empty model means the provider's default) and tell the user only: "No key yet. Type: `/connect-key <key>`. It is not sent to the model; as soon as it is saved it switches by itself." Then STOP (the next message goes to the hook).
 
 **Argument is free text that is not an exact provider** (e.g. `groq`, `qwen`): run `search "<text>"` and let the user pick one of the matches with `AskUserQuestion` (up to 4; "Other" to type another name), then continue with step 3.
 
