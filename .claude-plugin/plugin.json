@@ -1,0 +1,6 @@
+{
+  "name": "connect",
+  "description": "Claude Code-da /connect: OpenCode kimi siyahıdan provayder və model seç (Anthropic, DeepSeek, Gemini, OpenAI və s.), söhbətdən çıxmadan keç",
+  "version": "0.1.0",
+  "author": { "name": "codetor" }
+}

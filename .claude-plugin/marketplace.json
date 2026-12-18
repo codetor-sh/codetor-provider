@@ -1,0 +1,14 @@
+{
+  "name": "codetor",
+  "owner": {
+    "name": "codetor"
+  },
+  "plugins": [
+    {
+      "name": "connect",
+      "source": "./",
+      "description": "/connect: Claude Code-da başqa LLM-ləri (Gemini, GPT, DeepSeek...) seç və istifadə et"
+    }
+  ],
+  "description": "Claude Code üçün /connect: başqa LLM-lərə qoşul"
+}

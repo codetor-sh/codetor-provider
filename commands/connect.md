@@ -1,26 +1,29 @@
 ---
-description: Claude Code-un modelini bağla (OpenCode-un /connect-i kimi): provayder və model seç, söhbətdən çıxmadan davam et
-argument-hint: [provayder] [model]
-allowed-tools: Bash(codetor-provider:*), AskUserQuestion
+description: Claude Code-un modelini bağla (OpenCode-un /connect-i kimi): provayder və model seç, açarı əlavə et, söhbətdən çıxmadan davam et
+argument-hint: [provayder] [model] | off | status
+allowed-tools: Bash(node *), AskUserQuestion
 ---
-Sən `/connect` əmrini icra edirsən. Məqsəd: istifadəçi bu söhbətdən ÇIXMADAN Claude Code-un modelini başqa provayderə keçirsin. Claude Code `settings.json`-dakı ayarı canlı oxuyur, keçiddən sonra söhbət eyni pəncərədə davam edir.
+Sən `/connect` əmrini icra edirsən. Məqsəd: istifadəçi BU SÖHBƏTDƏN ÇIXMADAN Claude Code-un modelini başqa provayderə keçirsin. Claude Code `settings.json`-dakı ayarı canlı oxuyur, keçiddən sonra söhbət eyni pəncərədə davam edir.
+
+Alət: `node "${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs" <əmr>`. Əmrlər: `list`, `keys`, `models <ad>`, `key-form <ad>`, `use <ad> [model]`, `status`, `off`, `ensure`.
 
 ## QADAĞA (pozma)
-- Açarı (API key, token) istifadəçidən söhbətdə İSTƏMƏ, öz yazma, göstərmə. Açar yalnız istifadəçinin `! codetor-provider key "<ad>"` əmri ilə gizli sahədə yazılır.
-- İstifadəçi açarı söhbətə yazıbsa, onu İSTİFADƏ ETMƏ: açarın söhbət tarixçəsində qaldığını və ləğv etməyin yaxşı olduğunu de.
+- API açarını (token) istifadəçidən söhbətdə İSTƏMƏ, öz yazma, göstərmə, heç bir əmrin arqumentinə qoyma. Açar yalnız `key-form` ilə açılan YERLİ brauzer formunda yazılır.
+- İstifadəçi açarı söhbətə yazıbsa, onu İSTİFADƏ ETMƏ. Söhbət tarixçəsində qaldığı üçün onu ləğv etməyi tövsiyə et və formu aç.
 
 ## Axın
-**Arqument varsa** (`$ARGUMENTS`, məs. `deepseek` və ya `deepseek deepseek-flash`): birbaşa `codetor-provider use $ARGUMENTS` işlət və nəticəni 1-2 cümlə ilə de. Cavab `AÇAR_YOXDUR` ilə başlayırsa, 3-cü addıma bax.
+**Arqument `off` və ya `status`:** uyğun əmri işlət, nəticəni 1 cümlə ilə de.
+
+**Arqument provayderdirsə** (məs. `gemini` və ya `gemini gemini-flash-latest`): birbaşa `use <arqumentlər>` işlət. Cavab `AÇAR_YOXDUR` ilə başlayırsa, 3-cü addıma keç, sonra `use`-u təkrarla.
 
 **Arqument yoxdursa:**
-1. `codetor-provider keys` işlət: hansı provayderin açarının olduğunu göstərir. `codetor-provider list` pullu/pulsuz etiketlərini göstərir.
-2. `AskUserQuestion` ilə provayderi seçdir (ən çoxu 4 variant: açarı olanlar əvvəldə; "Other" ilə öz ünvanı). Pulsuz/pullu etiketini yaz. "Yoxlanmayıb" statuslu provayderi seçsə, bunu xəbərdarlıq kimi de.
-3. Seçilən provayderin açarı yoxdursa: istifadəçiyə yalnız bunu de: `! codetor-provider key "<ad>"` yaz (açar yazarkən görünmür), bitəndə "yazdım" de. GÖZLƏ, açarı sənə yazdırma.
-4. `codetor-provider models "<ad>"` işlət, model siyahısını göstər (`[FREE]` olanlar pulsuz deməkdir: adlandırmaya əsaslanır, şərtləri provayderin sənədindən yoxla). `AskUserQuestion` ilə modeli seçdir (ən çoxu 4 variant: provayderin tövsiyə etdiyi əvvəldə; "Other" ilə adı özü yazsın).
-5. `codetor-provider use "<ad>" "<model>"` işlət. Cavab `TAMAM` ilə başlayırsa: "Keçid oldu, növbəti mesaj yeni modelə gedir" de. Xəta varsa, mətnini olduğu kimi göstər və səbəbini 1 cümlə ilə izah et.
+1. `list` işlət (provayderlər, pullu/pulsuz etiketi, `✓ açar var`).
+2. `AskUserQuestion` ilə provayderi seçdir (ən çoxu 4 variant: açarı olanlar əvvəldə; "Other" ilə başqası). "yoxlanmayıb" statuslu seçilibsə xəbərdarlıq et.
+3. Açar yoxdursa: `key-form "<ad>"` işlət. Brauzerdə forma açılır. İstifadəçiyə de: formda açarı yapışdırıb "Saxla" bassın. `AskUserQuestion` ilə "Yazdım" / "Ləğv et" soruş. "Yazdım"-dan sonra `keys` ilə açarın saxlandığını yoxla (açıq dəyəri heç vaxt göstərmə).
+4. `models "<ad>"` işlət, siyahını göstər (`[FREE]` pulsuz deməkdir: adlandırmaya əsaslanır, şərtləri provayderin sənədindən yoxla). `AskUserQuestion` ilə modeli seçdir (ən çoxu 4 variant: provayderin tövsiyə etdiyi əvvəldə; "Other" ilə adı yazsın).
+5. `use "<ad>" "<model>"` işlət. Cavab `TAMAM` ilə başlayırsa: "Keçid oldu, növbəti mesaj yeni modelə gedir" de. Xəta varsa mətnini olduğu kimi göstər, səbəbini 1 cümlə ilə izah et.
 
 ## Qeydlər (istifadəçiyə düzgün de)
-- Geri qayıtmaq: `! codetor-provider off`. Cari vəziyyət: `codetor-provider status`.
-- Başqa modellər Claude-dan zəif işləyə bilər (fayl redaktəsi, alət çağırışları). Hər modeldə eyni nəticə vəd etmə.
-- Gemini və OpenAI üçün yerli çevirici (körpü) avtomatik işə düşür, istifadəçi heç nə qurmur. Körpü dayanıbsa (məs. kompüter yenidən başlayıb): `! codetor-provider ensure`.
-- Açıq söhbətdə keçid Anthropic → DeepSeek və Anthropic → Gemini istiqamətlərində sınanıb; başqa istiqamətlər sınanmayıb.
+- Geri qayıtmaq: `/connect off`. Cari vəziyyət: `/connect status`.
+- Gemini və OpenAI üçün yerli çevirici avtomatik işə düşür, heç nə qurmaq lazım deyil. Dayansa, növbəti Claude Code açılışında özü qalxır (`ensure`).
+- Başqa modellər Claude-dan zəif işləyə bilər (fayl redaktəsi, alət çağırışları). Eyni nəticə vəd etmə.
