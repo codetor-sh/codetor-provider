@@ -26,7 +26,7 @@ export OPENAI_API_KEY=...   GEMINI_API_KEY=...
 .venv/bin/litellm --config config.yaml --host 127.0.0.1 --port 4000
 ```
 
-Sonra `codetor-provider`: ünvan `http://127.0.0.1:4000`, açar = master açar, model = `gpt-test` və ya `gemini-test`.
+Sonra `/connect`-də `use <ad> <model> --url http://127.0.0.1:4000` (açar = master açar). **Qeyd:** paketin öz çeviricisi artıq var (Gemini/OpenAI üçün avtomatik); LiteLLM yalnız alternativdir.
 
 ## Qeydlər
 - Gemini model adları tez köhnəlir (`gemini-2.5-flash` yeni istifadəçilərə bağlandı). `-latest` alias-ı daha dayanıqlıdır.

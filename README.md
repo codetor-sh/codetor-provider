@@ -1,32 +1,37 @@
-# codetor-provider
+# connect — Claude Code-da `/connect`
 
-Claude Code-u Anthropic-dən başqa servisə yönəldən kiçik alət: öz serverin, OpenRouter, DeepSeek, LiteLLM (GPT/Gemini üçün) və s.
+OpenCode-un `/connect`-i kimi: Claude Code-un içində `/connect` yaz, siyahıdan provayder və modeli seç, açarı əlavə et və söhbətdən çıxmadan davam et. Anthropic, DeepSeek, Gemini, OpenAI (və Kimi, GLM, OpenRouter) dəstəklənir.
 
-```sh
-sh install.sh
-codetor-provider          # seç, ünvan + model + açar (açar gizli yazılır), test, yaz
-codetor-provider status
-codetor-provider off      # köhnə ayarlara qayıt
+Windows, macOS və Linux üçün nəzərdə tutulub (yalnız Node 18+ lazımdır, Claude Code ilə birlikdə var). **Yalnız macOS-da sınanıb.**
+
+## Quraşdırma (Claude Code-un içində)
 ```
+/plugin marketplace add codetor-sh/codetor-provider
+/plugin install connect@codetor
+```
+Sonra Claude Code-dan çıx və yenidən gir. Hazırdır: `/connect`.
 
-Claude Code-da `/connect` əmri və `provider-setup` skili də gəlir.
+Lokal qovluqdan: `/plugin marketplace add /yol/codetor-provider`.
 
-Siyahıda həm üçüncü tərəf provayderlər, həm də **Anthropic-in öz API açarı** var.
+## İstifadə
+- `/connect` — siyahı çıxır, provayderi və modeli seçirsən.
+- Açar yoxdursa, **yerli brauzer forması** açılır (açar söhbətə düşmür, yalnız bu kompüterdə saxlanır).
+- `/connect gemini` — qısa yol. `/connect status`, `/connect off` — vəziyyət və geri qayıtmaq.
 
 ## Necə işləyir
-`~/.claude/settings.json`-dakı `env` bölməsinə `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (və istəyə görə `ANTHROPIC_MODEL`) yazır. Köhnə dəyərlər `codetor-provider.json`-da saxlanır, `off` onları bərpa edir. Ayarlar faylı 600 icazə ilə yazılır, ilk dəyişiklikdən əvvəl yedək alınır.
-
-## GPT / Gemini
-`codetor-provider use gemini` və ya `use openai`: paketin içindəki kiçik çevirici (`bridge/codetor-bridge.mjs`, asılılıqsız Node) avtomatik işə düşür. LiteLLM və ya başqa proksi quraşdırmaq lazım deyil. Sınanıb: sadə sorğu, kod yazma, çox addımlı tapşırıq (real Gemini və GPT). Alternativ proksilər: [docs/gpt-gemini-via-litellm.md](docs/gpt-gemini-via-litellm.md).
-
-## Claude Code daxilindən
-`/connect` yaz: provayder və model seçilir (açar söhbətə düşmür: `! codetor-provider key "<ad>"`), söhbət eyni pəncərədə davam edir.
+- Claude Code `settings.json`-dakı `env`-i canlı oxuyur: ayar dəyişəndə söhbət eyni pəncərədə yeni provayderə keçir.
+- DeepSeek, Anthropic və Kimi/GLM kimi Anthropic formatlı servislərə birbaşa qoşulur.
+- **Gemini və OpenAI** Anthropic formatını bilmir: paketdəki kiçik çevirici (`bridge/codetor-bridge.mjs`, asılılıqsız) avtomatik işə düşür, yalnız `127.0.0.1`-də dinləyir.
+- `settings.json`-a real açar yox, yerli token yazılır (çevirici istifadə olunanda). İlk dəyişiklikdən əvvəl yedək alınır, `/connect off` hər şeyi geri qaytarır.
 
 ## Məhdudiyyətlər
-- Servis **Anthropic formatını** (`/v1/messages`) dəstəkləməlidir. GPT/Gemini üçün çevirici proksi (LiteLLM) lazımdır.
-- Başqa modellərdə Claude Code-un alət çağırışları pis işləyə bilər.
-- `providers.json`-dakı ünvanlar real açarla sınanmayıb.
-- Asılılıq: `sh`, `node`, `curl`.
+- Başqa modellər Claude-dan zəif işləyə bilər (fayl redaktəsi, alət çağırışları).
+- Çevirici kompüter yenidən başlayanda dayanır; növbəti Claude Code açılışında özü qalxır.
+- Sınanıb: Anthropic, DeepSeek, Gemini (`gemini-flash-latest`), OpenAI (`gpt-5.4`). OpenRouter, Kimi, GLM açarsız sınanmayıb.
+- Çılpaq `/connect` ilk açılışda plugin tərəfindən yazılan adi əmr faylı ilədir (`~/.claude/commands/connect.md`); ilk açılışda `/connect:connect` işlədə bilərsən.
 
-## Test
-`sh tests/test.sh` — saxta lokal server ilə set → status → off dövrünü, ayarların qorunmasını və açarın ekrana sızmamasını yoxlayır.
+## Testlər
+```
+node tests/connect.test.mjs   # CLI: açar anbarı, form, keçid, geri qaytarma, çevirici dövrü
+node tests/bridge.test.mjs    # çevirici: mətn, axın, alət çağırışı, Gemini imzası, açar sızmaması
+```
