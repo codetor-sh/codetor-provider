@@ -86,9 +86,15 @@ try {
   r = await hook('salam, adi mesaj'); assert.equal(r.stdout.trim(), ''); ok('hook: adi prompta toxunmur');
   r = await hook('/connect-key mockbearer  "Bearer sk-test-KEY1234567890abcd"  '); let hj = JSON.parse(r.stdout); assert.equal(hj.decision, 'block'); assert.ok(!r.stdout.includes('KEY1234567890abcd')); assert.match(hj.reason, /açar saxlandı \(sk-test…abcd, 25 simvol\)/);
   assert.equal(JSON.parse(fs.readFileSync(dataFile('keys.json'), 'utf8')).MockBearer, 'sk-test-KEY1234567890abcd'); ok('hook: açar saxlanır (Bearer/dırnaq təmizlənir), bloklanır, cavabda açar yoxdur, barmaq izi var');
+  // pending + model: açar saxlanan kimi keçid də olur
+  await run(['pending', 'MockBearer', 'beta-free']); await run(['off']); fs.writeFileSync(dataFile('keys.json'), '{}');
+  r = await hook('/connect-key sk-wrong-KEY-0000000000abcdef'); assert.match(JSON.parse(r.stdout).reason, /Yoxlama alınmadı[\s\S]*yenidən yaz/); await run(['pending', 'MockBearer', 'beta-free']);
+  r = await hook('/connect-key ' + KEY); hj = JSON.parse(r.stdout); assert.match(hj.reason, /MockBearer: açar saxlandı/); assert.match(hj.reason, /TAMAM/); assert.ok(!r.stdout.includes('KEY1234567890abcd'));
+  assert.equal(JSON.parse(fs.readFileSync(path.join(CFG, 'settings.json'), 'utf8')).env.ANTHROPIC_MODEL, 'beta-free'); ok('hook: pending olanda açar saxlanır VƏ keçid avtomatik olur');
+  await run(['pending', 'MockBearer', 'beta-free']); await run(['off']); fs.writeFileSync(dataFile('keys.json'), '{}');
   await run(['pending', 'NewProv']); r = await hook('/connect-key PENDING-KEY-ABCDEFGHIJK-1234'); assert.equal(JSON.parse(fs.readFileSync(dataFile('keys.json'), 'utf8')).NewProv, 'PENDING-KEY-ABCDEFGHIJK-1234'); ok('hook: pending provayderə yazılır');
   r = await hook('/connect-key zzzkey-LONGER-than12'); assert.match(JSON.parse(r.stdout).reason, /Hansı provayder/); assert.ok(readJsonT(dataFile('scrub.json')).some((e) => e.k === 'zzzkey-LONGER-than12')); r = await hook('/connect-key'); assert.match(JSON.parse(r.stdout).reason, /Açar yazılmayıb/); ok('hook: provayder/açar çatışmayanda başa düşülən xəta');
-  await run(['key', 'MockBearer'], KEY);
+  await run(['key', 'MockBearer'], KEY); await run(['key', 'MockBridged'], KEY); await run(['key', 'MockApiKey'], KEY);
   // scrub: jurnallardan açarı eyni uzunluqla silir
   const proj = path.join(CFG, 'projects', 'p'); fs.mkdirSync(proj, { recursive: true });
   const line = JSON.stringify({ type: 'queue-operation', content: '/connect-key ' + KEY }) + '\nbaşqa sətir\n'; fs.writeFileSync(path.join(proj, 's.jsonl'), line); fs.writeFileSync(path.join(CFG, 'history.jsonl'), line);

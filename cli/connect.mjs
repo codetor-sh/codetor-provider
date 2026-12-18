@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import crypto from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -130,9 +130,9 @@ function keyWarning(name, key) {
   return '';
 }
 const PENDING_TTL = 15 * 60 * 1000;
-function cmdPending(q) {
-  const p = findPreset(q); const name = p ? p.name : q; if (!name) die('İstifadə: pending <provayder>');
-  writeJson(F.pending, { name, ts: Date.now() }); console.log(`GÖZLƏYİR: ${name}. İstifadəçi bunu yazsın: /connect-key <açar>`);
+function cmdPending(q, model) {
+  const p = findPreset(q); const name = p ? p.name : q; if (!name) die('İstifadə: pending <provayder> [model]');
+  writeJson(F.pending, { name, model: model || '', ts: Date.now() }); console.log(`GÖZLƏYİR: ${name}. İstifadəçi bunu yazsın: /connect-key <açar>`);
 }
 
 // Claude Code yazılmış promptu yerli jurnala (projects/**/*.jsonl, history.jsonl) da qeyd edir. Saxlanmış açarlar orada tapılsa,
@@ -170,7 +170,13 @@ async function cmdHookKey() { // stdin: Claude Code hook JSON ({prompt: "..."}).
   if (!keyRaw) return block('Açar yazılmayıb. Belə yaz: /connect-key <açar> (və ya /connect-key gemini <açar>).');
   if (!name) return early('Hansı provayder üçün olduğu bilinmir. Belə yaz: /connect-key gemini <açar> — və ya əvvəl /connect ilə provayderi seç.');
   const key = normalizeKey(keyRaw); putKey(name, key); scrubSoon();
+  const pend0 = readJson(F.pending, null); const wasPending = !named && pend0 && pend0.name === name;
   try { fs.unlinkSync(F.pending); } catch { /* yoxdur */ }
+  if (wasPending) { // /connect seçimindən gəlib: açarı saxlayan kimi keçidi də et
+    const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'use', name, ...(pend0.model ? [pend0.model] : [])], { encoding: 'utf8', env: process.env, timeout: 60000 });
+    const out = String((r.stdout || '') + (r.stderr || '')).trim().split('\n').filter(Boolean).slice(0, 3).join(' ');
+    return block(`${name}: açar saxlandı (${fingerprint(key)}). ${out}${out.startsWith('TAMAM') ? '' : ' Açar düz deyilsə, yenidən yaz: /connect-key <açar>.'}${keyWarning(name, key)} Açar modelə göndərilmədi.`);
+  }
   block(`${name} üçün açar saxlandı (${fingerprint(key)}). Açar modelə göndərilmədi.${keyWarning(name, key)} Davam etmək üçün: /connect ${name.split(/[\s(]/)[0].toLowerCase()}`);
 }
 
@@ -268,7 +274,7 @@ try {
     case 'models': await cmdModels(rest[0]); break;
     case 'use': await cmdUse(rest); break;
     case 'key': { const p = findPreset(rest[0]); const name = p ? p.name : rest[0]; if (!name) die('İstifadə: key <provayder>'); const k = normalizeKey(await readSecret(`${name} üçün açar (görünməyəcək): `)); if (!k) die('Açar boşdur.'); putKey(name, k); console.log(`Saxlandı: ${name} (${fingerprint(k)}).${keyWarning(name, k)}`); break; }
-    case 'pending': cmdPending(rest[0]); break;
+    case 'pending': cmdPending(rest[0], rest[1]); break;
     case 'hook-key': await cmdHookKey(); break;
     case 'scrub': await cmdScrub(rest[0]); break;
     case 'status': await cmdStatus(); break;

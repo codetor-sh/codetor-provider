@@ -25,6 +25,7 @@ Lokal qovluqdan: `/plugin marketplace add /yol/codetor-provider`.
 - `settings.json`-a real açar yox, yerli token yazılır (çevirici istifadə olunanda). İlk dəyişiklikdən əvvəl yedək alınır, `/connect off` hər şeyi geri qaytarır.
 
 ## Məhdudiyyətlər
+- **Keçiddən sonra bir neçə saniyə gözlə.** Claude Code ayarı dərhal yox, bir neçə saniyə sonra oxuyur: testdə keçiddən dərhal sonrakı mesaj hələ köhnə modelə getdi, 8 saniyə sonrakı isə yeni modelə. `/connect status` hansı modelin aktiv olduğunu göstərir.
 - Başqa modellər Claude-dan zəif işləyə bilər (fayl redaktəsi, alət çağırışları).
 - Çevirici kompüter yenidən başlayanda dayanır; növbəti Claude Code açılışında özü qalxır.
 - Sınanıb: Anthropic, DeepSeek, Gemini (`gemini-flash-latest`), OpenAI (`gpt-5.4`). OpenRouter, Kimi, GLM açarsız sınanmayıb.
