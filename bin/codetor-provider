@@ -1,0 +1,102 @@
+#!/bin/sh
+# codetor-provider — Claude Code-u Anthropic-dən başqa servisə (öz serverin, DeepSeek, OpenRouter, LiteLLM...) yönəldir.
+# İstifadə: codetor-provider [set|status|off|list|test]
+# Açar gizli sahədə yazılır: ekranda, söhbətdə və əmr sətrində görünmür.
+set -eu
+
+CFG_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+SETTINGS="$CFG_DIR/settings.json"
+STATE="$CFG_DIR/codetor-provider.json"
+BACKUP="$CFG_DIR/settings.json.codetor-provider.bak"
+SELF_DIR=$(cd "$(dirname "$0")" && pwd)
+PRESETS="${CODETOR_PROVIDER_PRESETS:-$SELF_DIR/../providers.json}"
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+need() { command -v "$1" >/dev/null 2>&1 || die "Lazımdır: $1"; }
+need node; need curl
+
+# Bütün JSON işi node ilə (Claude Code-un özü də node tələb edir, əlavə asılılıq yoxdur).
+# Dəyərlər əmr sətri ilə yox, mühit dəyişəni ilə verilir.
+json_apply() { node -e '
+  const fs=require("fs"), s=process.env.CP_SETTINGS, st=process.env.CP_STATE, op=process.env.CP_OP;
+  const read=f=>{try{return JSON.parse(fs.readFileSync(f,"utf8"))}catch{return {}}};
+  const cfg=read(s); cfg.env=cfg.env||{};
+  if(op==="set"){
+    const keys={ANTHROPIC_BASE_URL:process.env.CP_URL,ANTHROPIC_AUTH_TOKEN:process.env.CP_KEY};
+    if(process.env.CP_MODEL) keys.ANTHROPIC_MODEL=process.env.CP_MODEL;
+    if(process.env.CP_SMALL) keys.ANTHROPIC_SMALL_FAST_MODEL=process.env.CP_SMALL;
+    const prev=read(st).previous||{};
+    for(const k of Object.keys(keys)){ if(!(k in prev)) prev[k]=cfg.env[k]===undefined?null:cfg.env[k]; cfg.env[k]=keys[k]; }
+    fs.writeFileSync(st,JSON.stringify({previous:prev,name:process.env.CP_NAME||"custom"},null,2),{mode:0o600});
+  } else if(op==="off"){
+    const prev=read(st).previous||{};
+    for(const [k,v] of Object.entries(prev)){ if(v===null) delete cfg.env[k]; else cfg.env[k]=v; }
+    try{fs.unlinkSync(st)}catch{}
+  }
+  if(!Object.keys(cfg.env).length) delete cfg.env;
+  fs.writeFileSync(s,JSON.stringify(cfg,null,2),{mode:0o600});
+'; }
+run_json() { CP_SETTINGS="$SETTINGS" CP_STATE="$STATE" CP_OP="$1" json_apply; }
+
+presets_list() { [ -f "$PRESETS" ] && node -e '
+  const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
+  p.providers.forEach((x,i)=>console.log((i+1)+") "+x.name+"  "+x.base_url+"  ["+x.status+"]"));' "$PRESETS"; }
+preset_field() { node -e '
+  const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).providers[Number(process.argv[2])-1];
+  console.log(p?String(p[process.argv[3]]||""):"")' "$PRESETS" "$1" "$2"; }
+
+# Açarı HEÇ VAXT argv-də göstərmədən yoxla: curl konfiqini stdin-dən oxuyur.
+probe() { # $1 url  $2 key  $3 model
+  printf 'header = "x-api-key: %s"\nheader = "Authorization: Bearer %s"\n' "$2" "$2" |
+  curl -sS -m 40 -o /tmp/.cp_probe.$$ -w '%{http_code}' -K - \
+    -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' \
+    -d "{\"model\":\"$3\",\"max_tokens\":8,\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}" \
+    "${1%/}/v1/messages" 2>/dev/null || echo 000
+}
+
+cmd_list() { presets_list || die "providers.json tapılmadı"; }
+
+cmd_status() {
+  if [ -f "$STATE" ]; then
+    node -e 'const e=(()=>{try{return JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).env||{}}catch{return {}}})();
+      console.log("Aktiv: başqa provayder");console.log("  ünvan:",e.ANTHROPIC_BASE_URL);console.log("  model:",e.ANTHROPIC_MODEL||"(Claude Code-un seçimi)");
+      console.log("  açar :",e.ANTHROPIC_AUTH_TOKEN?"yazılıb (göstərilmir)":"YOXDUR")' "$SETTINGS"
+  else echo "Aktiv: Anthropic (standart). Provayder ayarlanmayıb."; fi
+}
+
+cmd_off() {
+  [ -f "$STATE" ] || { echo "Zaten standart rejimdədir."; return 0; }
+  run_json off; echo "Geri qaytarıldı: Claude Code yenə Anthropic ilə işləyir."
+}
+
+cmd_set() {
+  mkdir -p "$CFG_DIR"
+  echo "Provayder seç:"; presets_list 2>/dev/null || true
+  echo "0) Öz ünvanım (məs. öz serverim / LiteLLM)"
+  printf 'Nömrə: '; read -r n
+  name=custom; url=""; model=""; small=""
+  if [ "$n" != "0" ] && [ -n "$n" ]; then
+    url=$(preset_field "$n" base_url); model=$(preset_field "$n" model); small=$(preset_field "$n" small_model); name=$(preset_field "$n" name)
+    [ -n "$url" ] || die "Belə nömrə yoxdur."
+  fi
+  if [ -z "$url" ]; then printf 'API ünvanı (https://...): '; read -r url; fi
+  case "$url" in https://*|http://127.0.0.1*|http://localhost*) ;; *) die "Ünvan https:// ilə başlamalıdır (yalnız lokal test üçün http://127.0.0.1).";; esac
+  printf 'Model [%s]: ' "${model:-boş buraxsan Claude Code seçir}"; read -r m; [ -n "$m" ] && model=$m
+  printf 'Açar (yazdığın görünməyəcək): '
+  stty -echo 2>/dev/null || true; read -r key; stty echo 2>/dev/null || true; echo
+  [ -n "$key" ] || die "Açar boşdur."
+  [ -f "$SETTINGS" ] && [ ! -f "$BACKUP" ] && cp "$SETTINGS" "$BACKUP"
+  code=$(probe "$url" "$key" "${model:-claude-sonnet-4-5}")
+  if [ "$code" = "200" ]; then echo "Yoxlama: işləyir (HTTP 200)."
+  else printf 'Yoxlama: HTTP %s.' "$code"; head -c 300 /tmp/.cp_probe.$$ 2>/dev/null | tr -d '\r'; echo
+       printf 'Yenə də yazılsın? [y/N] '; read -r a; [ "$a" = "y" ] || { rm -f /tmp/.cp_probe.$$; die "Yazılmadı."; }; fi
+  rm -f /tmp/.cp_probe.$$
+  CP_URL="$url" CP_KEY="$key" CP_MODEL="$model" CP_SMALL="$small" CP_NAME="$name" run_json set
+  echo "Yazıldı. Claude Code-u yenidən aç. Geri qaytarmaq: codetor-provider off"
+}
+
+case "${1:-set}" in
+  set) cmd_set ;; status) cmd_status ;; off) cmd_off ;; list) cmd_list ;;
+  -h|--help|help) sed -n '2,4p' "$0" ;;
+  *) die "Bilinməyən əmr: $1 (set | status | off | list)" ;;
+esac
