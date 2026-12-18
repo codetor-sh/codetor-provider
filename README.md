@@ -16,6 +16,9 @@ Siyahıda həm üçüncü tərəf provayderlər, həm də **Anthropic-in öz API
 ## Necə işləyir
 `~/.claude/settings.json`-dakı `env` bölməsinə `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` (və istəyə görə `ANTHROPIC_MODEL`) yazır. Köhnə dəyərlər `codetor-provider.json`-da saxlanır, `off` onları bərpa edir. Ayarlar faylı 600 icazə ilə yazılır, ilk dəyişiklikdən əvvəl yedək alınır.
 
+## GPT / Gemini
+Çevirici proksi ilə işləyir: bax [docs/gpt-gemini-via-litellm.md](docs/gpt-gemini-via-litellm.md) (sınanıb: sadə sorğu + fayl yaratma/əmr işlətmə).
+
 ## Məhdudiyyətlər
 - Servis **Anthropic formatını** (`/v1/messages`) dəstəkləməlidir. GPT/Gemini üçün çevirici proksi (LiteLLM) lazımdır.
 - Başqa modellərdə Claude Code-un alət çağırışları pis işləyə bilər.
