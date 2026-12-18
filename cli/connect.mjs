@@ -178,6 +178,7 @@ async function cmdHookKey() { // stdin: Claude Code hook JSON ({prompt: "..."}).
 // ---------- əmrlər ----------
 async function cmdList() {
   const keys = readJson(F.keys, {});
+  console.log('0) Claude (öz hesabın / abunə)  açar LAZIM DEYİL: /login ilə girdiyin Claude  [abunə]  → /connect claude');
   providers().forEach((x, i) => console.log(`${i + 1}) ${x.name}  ${x.base_url ? host(x.base_url) : x.bridge ? 'körpü → ' + host(x.bridge.upstream) : 'api.anthropic.com'}  [${x.tier || '?'} · ${x.status}]${keys[x.name] ? '  ✓ açar var' : ''}`));
 }
 async function cmdKeys() { const keys = readJson(F.keys, {}); providers().forEach((x, i) => console.log(`${i + 1}) ${x.name}: ${keys[x.name] ? `açar VAR (${fingerprint(keys[x.name])})` : 'açar yoxdur'}`)); }
@@ -193,8 +194,11 @@ async function cmdModels(q) {
   if (rest.length > 40) console.log(`... və daha ${rest.length - 40} model`);
 }
 
+const isOwnClaude = (q) => /^(claude|abun[əe]|hesab|login|default|standart)\b/i.test(String(q || '').trim());
 async function cmdUse(args) {
   const q = args[0]; if (!q) die('İstifadə: use <provayder> [model] [--url ÜNVAN | --openai ÜNVAN]');
+  // "Claude" = istifadəçinin öz Claude hesabı (/login). Açar lazım deyil: provayder ayarlarını geri qaytarırıq.
+  if (isOwnClaude(q)) { await cmdOff(); if (args[1]) console.log(`Qeyd: model seçimi üçün Claude Code-da /model yaz (istənilən: ${args[1]}).`); return; }
   let model = '', urlArg = '', openai = '';
   for (let i = 1; i < args.length; i++) { if (args[i] === '--url') urlArg = args[++i] || ''; else if (args[i] === '--openai') openai = args[++i] || ''; else model = args[i]; }
   const p = findPreset(q); const name = p ? p.name : q;

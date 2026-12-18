@@ -78,6 +78,9 @@ try {
   const before = fs.readFileSync(SETTINGS, 'utf8'); r = await run(['use', 'mockbearer']); assert.equal(r.status, 1); assert.match(r.stderr, /Yazılmadı/); assert.equal(fs.readFileSync(SETTINGS, 'utf8'), before); ok('səhv açar: yoxlama keçmir, settings dəyişmir');
   r = await run(['key', 'MockBearer'], KEY);
 
+  // "Claude" = öz hesab: açar lazım deyil, off kimi işləyir (anthropic API açarı yanlış olsa belə)
+  r = await run(['use', 'claude']); assert.equal(r.status, 0); assert.match(r.stdout, /Geri qaytarıldı|standart rejimdədir/); assert.ok(!/AÇAR_YOXDUR|401|Yoxlama/.test(r.stdout + r.stderr)); ok('use claude: açarsız, öz hesaba qayıdır');
+  r = await run(['list']); assert.match(r.stdout, /^0\) Claude \(öz hesabın/m); ok('list: 0) Claude (öz hesabın) birinci');
   // hook: /connect-key açarı modeldən əvvəl tutur və bloklayır
   const hook = (prompt) => run(['hook-key'], JSON.stringify({ prompt }));
   r = await hook('salam, adi mesaj'); assert.equal(r.stdout.trim(), ''); ok('hook: adi prompta toxunmur');
