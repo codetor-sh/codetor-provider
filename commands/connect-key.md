@@ -1,7 +1,7 @@
 ---
-description: API açarını saxla (açar modelə göndərilmir)
-argument-hint: <açar>  və ya  <provayder> <açar>
+description: Save an API key (the key is not sent to the model)
+argument-hint: <key>  or  <provider> <key>
 ---
-DİQQƏT: Bu mətni görürsənsə, açarı tutan hook İŞLƏMƏYİB və istifadəçinin açarı söhbətə düşüb.
-- Açarı HEÇ YERƏ yazma, heç bir əmrin arqumentinə qoyma, təkrar etmə, istifadə etmə.
-- İstifadəçiyə qısa de: "Açar söhbətə düşdü (plugin hook-u işləmədi). Onu ləğv et (provayderin saytında), yenisini yarat. Terminalda `node <plugin>/cli/connect.mjs key <ad>` ilə gizli daxil et."
+WARNING: If you can see this text, the key-intercepting hook did NOT run and the user's key has entered the conversation.
+- Do NOT write the key anywhere, put it in any command argument, repeat it or use it.
+- Tell the user briefly: "The key entered the chat (the plugin hook did not run). Revoke it at the provider and create a new one. Enter it in a terminal with `node <plugin>/cli/connect.mjs key <name>` (hidden input)." Reply in the user's language.

@@ -7,8 +7,8 @@
     {
       "name": "connect",
       "source": "./",
-      "description": "/connect: Claude Code-da başqa LLM-ləri (Gemini, GPT, DeepSeek...) seç və istifadə et"
+      "description": "/connect: choose and use other LLMs (Gemini, GPT, DeepSeek...) inside Claude Code"
     }
   ],
-  "description": "Claude Code üçün /connect: başqa LLM-lərə qoşul"
+  "description": "/connect for Claude Code: connect to other LLMs"
 }

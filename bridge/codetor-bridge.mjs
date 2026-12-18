@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// codetor-bridge: Anthropic /v1/messages  <->  OpenAI-uyğun /chat/completions çeviricisi (asılılıqsız, Node 18+).
-// Claude Code-u OpenAI, Gemini (OpenAI-uyğun ünvanı), OpenRouter, Groq və s. ilə işlətmək üçün.
-// Yalnız 127.0.0.1-də dinləyir. Açar yalnız mühit dəyişənindən oxunur; loqa və cavablara yazılmır.
+// codetor-bridge: Anthropic /v1/messages  <->  OpenAI-compatible /chat/completions translator (zero dependencies, Node 18+).
+// Lets Claude Code work with OpenAI, Gemini (its OpenAI-compatible endpoint), OpenRouter, Groq and so on.
+// Listens on 127.0.0.1 only. The key is read only from the environment; it is never written to logs or responses.
 import http from 'node:http';
 import crypto from 'node:crypto';
 
@@ -12,17 +12,17 @@ const KEY = process.env.BRIDGE_KEY || '';
 const DEFAULT_MODEL = process.env.BRIDGE_DEFAULT_MODEL || '';
 const MAXTOK_PARAM = process.env.BRIDGE_MAXTOK_PARAM || (UP.includes('api.openai.com') ? 'max_completion_tokens' : 'max_tokens');
 const MAX_OUT = Number(process.env.BRIDGE_MAX_OUT || 32000);
-// Bu açarları Gemini kimi OpenAI-uyğun servislər rədd edə bilir; OpenAI üçün lazım deyil.
+// OpenAI-compatible services such as Gemini may reject these keys; OpenAI does not need them.
 const STRIP = new Set(['$schema', 'additionalProperties', 'propertyNames', 'patternProperties', 'exclusiveMinimum', 'exclusiveMaximum', '$id', '$comment']);
 
-if (!UP || !KEY || !TOKEN) { console.error('BRIDGE_UPSTREAM, BRIDGE_KEY və BRIDGE_TOKEN lazımdır'); process.exit(2); }
+if (!UP || !KEY || !TOKEN) { console.error('BRIDGE_UPSTREAM, BRIDGE_KEY and BRIDGE_TOKEN are required'); process.exit(2); }
 
 const rid = (p) => p + crypto.randomBytes(12).toString('hex');
 const log = (...a) => console.log(new Date().toISOString(), ...a);
 const scrub = (s) => String(s ?? '').split(KEY).join('***').split(TOKEN).join('***');
 
-// Gemini (OpenAI-uyğun ünvan) alət çağırışında "thought_signature" qaytarır və növbəti sorğuda geri tələb edir.
-// Anthropic formatında bunun yeri yoxdur, ona görə imza alət çağırışının id-sinə qoşulur, geri gələndə ayrılır.
+// Gemini (OpenAI-compatible endpoint) returns a "thought_signature" on a tool call and requires it back on the next request.
+// Anthropic format has no place for it, so the signature is attached to the tool-call id and split off again on the way back.
 const SIG = '__tsig__';
 const withSig = (id, tc) => { const sig = tc?.extra_content?.google?.thought_signature; return sig ? id + SIG + sig : id; };
 const splitSig = (id) => { const i = String(id || '').indexOf(SIG); return i < 0 ? { id, sig: null } : { id: id.slice(0, i), sig: id.slice(i + SIG.length) }; };
@@ -48,7 +48,7 @@ function convertMessages(system, messages) {
         if (sig) c.extra_content = { google: { thought_signature: sig } };
         return c;
       });
-      if (!text && !calls.length) continue; // yalnız "thinking" olan mesaj
+      if (!text && !calls.length) continue; // message that only has "thinking"
       const msg = { role: 'assistant', content: text || null };
       if (calls.length) msg.tool_calls = calls;
       out.push(msg);
@@ -80,7 +80,7 @@ function sanitize(s) {
 }
 
 function convertTools(tools) {
-  const t = (tools || []).filter((x) => !x.type || x.type === 'custom'); // Anthropic server-alətləri (web_search, advisor...) atılır
+  const t = (tools || []).filter((x) => !x.type || x.type === 'custom'); // Anthropic server tools (web_search, advisor...) are dropped
   return t.map((x) => ({ type: 'function', function: { name: x.name, description: x.description || '', parameters: sanitize(x.input_schema || { type: 'object', properties: {} }) } }));
 }
 
@@ -140,7 +140,7 @@ async function streamResponse(up, res, model) {
       send('content_block_delta', { type: 'content_block_delta', index: idx, delta: { type: 'text_delta', text: d.content } });
     }
     for (const tc of d.tool_calls || []) {
-      // Ad yalnız yeni çağırışın ilk hissəsində gəlir (OpenAI) və ya çağırış bütöv gəlir (Gemini).
+      // The name arrives only in the first part of a new call (OpenAI) or the call arrives whole (Gemini).
       if (tc.function?.name || open !== 'tool') {
         sawTool = true;
         startBlock('tool', { type: 'tool_use', id: withSig(tc.id || rid('toolu_'), tc), name: tc.function?.name || '', input: {} });
@@ -161,7 +161,7 @@ async function streamResponse(up, res, model) {
       if (!line.startsWith('data:')) continue;
       const data = line.slice(5).trim();
       if (!data || data === '[DONE]') continue;
-      try { handle(JSON.parse(data)); } catch { /* natamam sətir */ }
+      try { handle(JSON.parse(data)); } catch { /* incomplete line */ }
     }
   }
   if (idx < 0) startBlock('text', { type: 'text', text: '' });
@@ -180,7 +180,7 @@ function sendError(res, status, message) {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = []; let n = 0;
-    req.on('data', (c) => { n += c.length; if (n > 64e6) { reject(new Error('body çox böyükdür')); req.destroy(); } else chunks.push(c); });
+    req.on('data', (c) => { n += c.length; if (n > 64e6) { reject(new Error('body too large')); req.destroy(); } else chunks.push(c); });
     req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString() || '{}')); } catch (e) { reject(e); } });
     req.on('error', reject);
   });
@@ -192,7 +192,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (url.pathname === '/health') return sendJson(res, 200, { ok: true });
-    if (!authed(req)) return sendError(res, 401, 'yanlış yerli token');
+    if (!authed(req)) return sendError(res, 401, 'wrong local token');
     if (req.method === 'GET' && url.pathname === '/v1/models') {
       const r = await fetch(`${UP}/models`, { headers: upHeaders() });
       if (!r.ok) return sendError(res, r.status, await r.text());
@@ -215,7 +215,7 @@ const server = http.createServer(async (req, res) => {
     }
     sendError(res, 404, `yol yoxdur: ${url.pathname}`);
   } catch (e) {
-    if (!res.headersSent) sendError(res, 502, `körpü xətası: ${e.message}`); else res.end();
+    if (!res.headersSent) sendError(res, 502, `bridge error: ${e.message}`); else res.end();
   }
 });
-server.listen(PORT, '127.0.0.1', () => log(`codetor-bridge hazırdır 127.0.0.1:${PORT} -> ${new URL(UP).host}`));
+server.listen(PORT, '127.0.0.1', () => log(`codetor-bridge ready 127.0.0.1:${PORT} -> ${new URL(UP).host}`));

@@ -1,34 +1,35 @@
 ---
-description: Claude Code-un modelini bağla (OpenCode-un /connect-i kimi): provayder və model seç, açarı əlavə et, söhbətdən çıxmadan davam et
-argument-hint: [provayder] [model] | off | status | forget <provayder>
+description: Point Claude Code at another model (like OpenCode's /connect): pick a provider and model, add the key, keep chatting in the same session
+argument-hint: [provider] [model] | claude | off | status | forget <provider>
 allowed-tools: Bash(node *), AskUserQuestion
 ---
-Sən `/connect` əmrini icra edirsən. Məqsəd: istifadəçi BU SÖHBƏTDƏN ÇIXMADAN Claude Code-un modelini başqa provayderə keçirsin. Claude Code `settings.json`-dakı ayarı canlı oxuyur, keçiddən sonra söhbət eyni pəncərədə davam edir.
+You are running the `/connect` command. Goal: the user switches Claude Code's model to another provider WITHOUT LEAVING THIS CONVERSATION. Claude Code reads the setting live from `settings.json`, so the conversation continues in the same window after the switch. Reply in the user's language.
 
-Alət: `node "${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs" <əmr>`. Əmrlər: `list`, `keys`, `models <ad>`, `pending <ad>`, `use <ad> [model]`, `status`, `off`, `ensure`.
+Tool: `node "${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs" <command>`. Commands: `list`, `keys`, `models <name>`, `pending <name> [model]`, `use <name> [model]`, `status`, `off`, `forget <name|all>`, `ensure`.
 
-## QADAĞA (pozma)
-- API açarını (token) istifadəçidən söhbətdə İSTƏMƏ, öz yazma, göstərmə, heç bir əmrin arqumentinə qoyma. Açarı istifadəçi özü `/connect-key <açar>` yazır: plugin-in hook-u bu mətni modeldən ƏVVƏL tutub saxlayır və modelə göndərmir.
-- İstifadəçi açarı söhbətə yazıbsa, onu İSTİFADƏ ETMƏ. Söhbət tarixçəsində qaldığı üçün onu ləğv etməyi tövsiyə et və aşağıdakı 3-cü addımı təkrarla.
+## HARD RULES (never break)
+- NEVER ask the user for an API key in the chat, never write one, never show one, never put one in a command argument. The user types the key themselves as `/connect-key <key>`: the plugin's hook intercepts that text BEFORE the model, stores it, and never sends it to the model.
+- If the user pasted a key into the chat anyway, do NOT use it. Tell them to revoke it at the provider (it stays in the chat history) and repeat step 3 below.
 
-## Axın
-**Arqument `forget <ad>` və ya `forget all`** (açarı sıfırla): `forget "<ad>"` (və ya `forget all`) işlət, nəticəni 1 cümlə ilə de. Açarı soruşma, göstərmə.
+## Flow
+**Argument `forget <name>` or `forget all`** (reset a key): run `forget "<name>"` (or `forget all`) and report the result in one sentence. Do not ask for or show the key.
 
-**Arqument `off` və ya `status`:** uyğun əmri işlət, nəticəni 1 cümlə ilə de.
+**Argument `off` or `status`:** run that command and report the result in one sentence.
 
-**Arqument `claude`dırsa** (və ya "abunə", "login"): `use claude` işlət, başqa heç nə soruşma, açar istəmə.
+**Argument `claude`** (or "subscription", "login"): run `use claude`, ask nothing else, ask for no key. This returns to the user's own Claude account.
 
-**Arqument provayderdirsə** (məs. `gemini` və ya `gemini gemini-flash-latest`): birbaşa `use <arqumentlər>` işlət. Cavab `AÇAR_YOXDUR` ilə başlayırsa, 3-cü addımı et.
+**Argument is a provider** (e.g. `gemini` or `gemini gemini-flash-latest`): run `use <arguments>` directly. If the output starts with `NO_KEY`, do step 3.
 
-**Arqument yoxdursa:**
-1. `list` işlət (provayderlər, pullu/pulsuz etiketi, `✓ açar var`).
-2. `AskUserQuestion` ilə provayderi seçdir. **Birinci variant həmişə "Claude (öz hesabın)" olsun**: bu, istifadəçinin `/login` ilə girdiyi Claude-dur, AÇAR LAZIM DEYİL. Onu seçsə, `use claude` işlət (provayder ayarlarını silir) və ONDAN SONRA heç bir açar, `keys` yoxlaması və ya "Anthropic API açarı" soruşma. "Anthropic (öz API açarın)" ayrı, pullu API variantıdır: yalnız istifadəçi onu açıq seçəndə (ən çoxu 4 variant: açarı olanlar əvvəldə; "Other" ilə başqası). "yoxlanmayıb" statuslu seçilibsə xəbərdarlıq et.
-3. Açar YOXDURSA (`list` / `keys` göstərir): `pending "<ad>" "<provayderin standart modeli>"` işlət, sonra istifadəçiyə yalnız bunu de: "Açar yoxdur. Yaz: `/connect-key <açar>` (modelə göndərilmir, tarixçəyə düşmür). Saxlanan kimi özü keçəcək, bir də yazmağa ehtiyac yoxdur. Açar yadda qalır, növbəti dəfə soruşulmayacaq." Burada DAYAN, açarı gözləmə və `use` işlətmə: növbəti mesaj hook-a gedir, sənə çatmır. Açar VARSA: bu addımı keç, birbaşa 4-cüyə get (model siyahısı və `use`).
-4. `models "<ad>"` işlət, siyahını göstər (`[FREE]` pulsuz deməkdir: adlandırmaya əsaslanır, şərtləri provayderin sənədindən yoxla). `AskUserQuestion` ilə modeli seçdir (ən çoxu 4 variant: provayderin tövsiyə etdiyi əvvəldə; "Other" ilə adı yazsın).
-5. `use "<ad>" "<model>"` işlət. Cavab `TAMAM` ilə başlayırsa: "Keçid oldu, növbəti mesaj yeni modelə gedir" de. Xəta varsa mətnini olduğu kimi göstər, səbəbini 1 cümlə ilə izah et.
+**No argument:**
+1. Run `list` (providers, paid/free tag, `✓ key saved`).
+2. Use `AskUserQuestion` to let the user pick a provider. **The first option is always "Claude (your own account)"**: that is the Claude they signed in to with `/login` and NEEDS NO KEY. If they pick it, run `use claude` (this clears provider settings) and then do NOT ask for any key, do not check `keys`, and do not mention an "Anthropic API key". "Anthropic (your own API key)" is a separate, paid API option: offer it only if the user picks it explicitly. Offer at most 4 options (providers that already have a key first; "Other" covers the rest). Warn if the chosen one is marked `untested`.
+3. If there is NO key (`list` / `keys` shows it): run `pending "<name>" "<provider's default model>"`, then tell the user only this: "No key yet. Type: `/connect-key <key>` (it is not sent to the model and not kept in the history). As soon as it is saved it switches by itself, no need to type anything else. The key is remembered, so you will not be asked again." STOP there: do not wait for the key and do not run `use`; the next message goes to the hook and never reaches you. If a key IS saved, skip this step and go to step 4.
+4. Run `models "<name>"` and show the list (`[FREE]` means free by naming only; check the provider's terms). Use `AskUserQuestion` to let the user pick a model (at most 4 options: the provider's recommended one first; "Other" to type a name).
+5. Run `use "<name>" "<model>"`. If the output starts with `OK`: say "Switched; your next message goes to the new model." If it fails, show the message as it is and explain the cause in one sentence.
 
-## Qeydlər (istifadəçiyə düzgün de)
-- Açarın düz yazıldığını yoxlamaq: `keys` açarı göstərmir, yalnız barmaq izi (başlanğıc və son 4 simvol, uzunluq) göstərir; istifadəçi onu öz açarı ilə gözlə tutuşdura bilər.
-- Geri qayıtmaq: `/connect off`. Cari vəziyyət: `/connect status`.
-- Gemini və OpenAI üçün yerli çevirici avtomatik işə düşür, heç nə qurmaq lazım deyil. Dayansa, növbəti Claude Code açılışında özü qalxır (`ensure`).
-- Başqa modellər Claude-dan zəif işləyə bilər (fayl redaktəsi, alət çağırışları). Eyni nəticə vəd etmə.
+## Notes (tell the user accurately)
+- To check a key was typed right: `keys` never shows the key, only a fingerprint (first characters, last 4, length) that the user can compare with their own copy.
+- Go back: `/connect off` (or pick "Claude (your own account)"). Current state: `/connect status`.
+- For Gemini and OpenAI a local translator starts automatically; nothing to install. If it stops, it restarts at the next Claude Code launch (`ensure`).
+- Claude Code reads the new setting a few seconds after the switch; a message sent immediately may still go to the old model.
+- Other models can be weaker than Claude at file edits and tool calls. Do not promise the same results.

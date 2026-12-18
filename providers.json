@@ -1,14 +1,14 @@
 {
-  "_qeyd": "'işləyir' olanlar real açarla sınanıb (sadə sorğu + fayl yaratma/əmr işlətmə). Qalanlar yaddaşdan yazılıb, HƏLƏ SINANMAYIB.",
+  "_note": "Entries marked works were tested with a real key (simple prompt + file creation/command run). The rest were written from memory and are NOT TESTED YET.",
   "providers": [
     {
-      "name": "Anthropic (öz API açarın)",
+      "name": "Anthropic (your own API key)",
       "base_url": "",
       "auth": "api_key",
       "model": "",
       "small_model": "",
       "tier": "paid",
-      "status": "işləyir (2026-12-18, claude-haiku-5-5, kod yazma sınanıb)"
+      "status": "works (2026-12-18, claude-haiku-5-5, coding task tested)"
     },
     {
       "name": "OpenRouter",
@@ -16,7 +16,7 @@
       "model": "",
       "small_model": "",
       "tier": "paid+free",
-      "status": "yoxlanmayıb",
+      "status": "untested",
       "env": {
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
       }
@@ -27,7 +27,7 @@
       "model": "deepseek-flash[1m]",
       "small_model": "deepseek-chat",
       "tier": "paid",
-      "status": "işləyir (2026-12-18, rəsmi sənəd ayarları: deepseek-flash, açıq söhbətdə keçid sınanıb)",
+      "status": "works (2026-12-18, official doc settings: deepseek-flash, in-session switch tested)",
       "env": {
         "ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek-flash[1m]",
         "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek-flash[1m]",
@@ -45,7 +45,7 @@
       "model": "",
       "small_model": "",
       "tier": "paid",
-      "status": "yoxlanmayıb",
+      "status": "untested",
       "env": {
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
       }
@@ -56,7 +56,7 @@
       "model": "",
       "small_model": "",
       "tier": "paid",
-      "status": "yoxlanmayıb",
+      "status": "untested",
       "env": {
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
       }
@@ -71,7 +71,7 @@
       "model": "gemini-flash-latest",
       "small_model": "",
       "tier": "paid+free",
-      "status": "işləyir (2026-12-18, körpü ilə: gemini-flash-latest; kod yazma, çox addımlı tapşırıq və açıq söhbətdə keçid sınanıb)",
+      "status": "works (2026-12-18, via bridge: gemini-flash-latest; coding, multi-step task and in-session switch tested)",
       "env": {
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
       }
@@ -86,7 +86,7 @@
       "model": "gpt-5.4",
       "small_model": "",
       "tier": "paid",
-      "status": "işləyir (2026-12-18, körpü ilə: gpt-5.4; sadə sorğu və kod yazma sınanıb)",
+      "status": "works (2026-12-18, via bridge: gpt-5.4; simple prompt and coding tested)",
       "env": {
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
       }

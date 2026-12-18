@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// connect — Claude Code-un modelini başqa provayderə bağlayır (/connect əmrinin mühərriki).
-// Asılılıqsız Node 18+. Windows, macOS və Linux üçün nəzərdə tutulub (shell/stty/ps istifadə etmir).
-// Açarlar söhbətə düşmür: Claude Code-da `/connect-key <açar>` (hook modeldən əvvəl tutur) və ya terminalda gizli sahə (`key`).
+// connect — switches Claude Code's model to another provider (the engine behind the /connect command).
+// Zero-dependency Node 18+. Meant for Windows, macOS and Linux (no shell/stty/ps).
+// Keys never enter the chat: `/connect-key <key>` in Claude Code (a hook intercepts it before the model) or a hidden prompt in a terminal (`key`).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -18,7 +18,7 @@ const DATA = process.env.CONNECT_DATA_DIR || path.join(CFG_DIR, 'connect');
 const F = { keys: path.join(DATA, 'keys.json'), state: path.join(DATA, 'state.json'), bridge: path.join(DATA, 'bridge.json'), log: path.join(DATA, 'bridge.log'), pending: path.join(DATA, 'pending.json'), scrub: path.join(DATA, 'scrub.json'), backup: path.join(CFG_DIR, 'settings.json.connect.bak') };
 const PRESETS = process.env.CONNECT_PRESETS || path.join(ROOT, 'providers.json');
 const BRIDGE_JS = process.env.CONNECT_BRIDGE || path.join(ROOT, 'bridge', 'codetor-bridge.mjs');
-const ADVISOR_OFF = { CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' }; // Anthropic-in server aləti üçüncü tərəfdə HTTP 422 verir
+const ADVISOR_OFF = { CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' }; // Anthropic's server-side tool makes third-party providers return HTTP 422
 const MANAGED_DEFAULT = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL'];
 
 const die = (m) => { console.error(m); process.exit(1); };
@@ -26,7 +26,7 @@ const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8'))
 const writeJson = (f, o) => { fs.mkdirSync(path.dirname(f), { recursive: true, mode: 0o700 }); fs.writeFileSync(f, JSON.stringify(o, null, 2), { mode: 0o600 }); try { fs.chmodSync(f, 0o600); } catch { /* Windows */ } };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// ---------- provayderlər ----------
+// ---------- providers ----------
 const providers = () => readJson(PRESETS, { providers: [] }).providers;
 function findPreset(q) {
   const list = providers(); if (!q) return null;
@@ -36,11 +36,11 @@ function findPreset(q) {
 }
 const host = (u) => { try { return new URL(u).host; } catch { return u; } };
 
-// ---------- açar anbarı ----------
+// ---------- key store ----------
 const getKey = (name) => readJson(F.keys, {})[name] || '';
 const putKey = (name, key) => { const d = readJson(F.keys, {}); d[name] = key; writeJson(F.keys, d); };
 
-// ---------- şəbəkə ----------
+// ---------- network ----------
 const headers = (key, auth) => ({ 'content-type': 'application/json', 'anthropic-version': '2023-06-01', ...(auth === 'api_key' ? { 'x-api-key': key } : { authorization: `Bearer ${key}`, 'x-api-key': key }) });
 const scrub = (s, ...secrets) => secrets.filter(Boolean).reduce((t, k) => t.split(k).join('***'), String(s));
 async function probe(url, key, model, auth) {
@@ -63,7 +63,7 @@ function applySettings({ name, url, key, auth, model, small, extra }) {
   const st = readJson(F.state, {}); const prev = st.previous || {};
   const useKey = auth === 'api_key';
   const want = { ANTHROPIC_BASE_URL: url || null, ANTHROPIC_AUTH_TOKEN: useKey ? null : key, ANTHROPIC_API_KEY: useKey ? key : null, ANTHROPIC_MODEL: model || null, ANTHROPIC_SMALL_FAST_MODEL: small || null, ...(extra || {}) };
-  // əvvəlki provayderin yazdığı, indi lazım olmayan açarları köhnə dəyərinə qaytar (qalıq qalmasın)
+  // restore keys the previous provider wrote and the new one does not need (leave no leftovers)
   for (const k of st.managed || []) if (!(k in want)) { if (prev[k] == null) delete cfg.env[k]; else cfg.env[k] = prev[k]; delete prev[k]; }
   for (const [k, v] of Object.entries(want)) { if (!(k in prev)) prev[k] = cfg.env[k] === undefined ? null : cfg.env[k]; if (v === null || v === undefined) delete cfg.env[k]; else cfg.env[k] = String(v); }
   if (fs.existsSync(SETTINGS) && !fs.existsSync(F.backup)) fs.copyFileSync(SETTINGS, F.backup);
@@ -75,32 +75,32 @@ function restoreSettings() {
   const cfg = readJson(SETTINGS, {}); cfg.env = cfg.env || {};
   for (const [k, v] of Object.entries(st.previous || {})) { if (v === null) delete cfg.env[k]; else cfg.env[k] = v; }
   if (!Object.keys(cfg.env).length) delete cfg.env;
-  writeJson(SETTINGS, cfg); try { fs.unlinkSync(F.state); } catch { /* yoxdur */ }
+  writeJson(SETTINGS, cfg); try { fs.unlinkSync(F.state); } catch { /* not present */ }
   return true;
 }
 
-// ---------- körpü (OpenAI/Gemini çeviricisi) ----------
+// ---------- bridge (OpenAI/Gemini translator) ----------
 async function health(port) { try { return (await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1500) })).ok; } catch { return false; } }
 const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 async function bridgeAlive() { const b = readJson(F.bridge, null); return !!(b && pidAlive(b.pid) && await health(b.port)); }
 async function bridgeStop() {
   const b = readJson(F.bridge, null);
-  if (b && pidAlive(b.pid) && await health(b.port)) { try { process.kill(b.pid); } catch { /* artıq yoxdur */ } await sleep(300); }
-  try { fs.unlinkSync(F.bridge); } catch { /* yoxdur */ }
+  if (b && pidAlive(b.pid) && await health(b.port)) { try { process.kill(b.pid); } catch { /* already gone */ } await sleep(300); }
+  try { fs.unlinkSync(F.bridge); } catch { /* not present */ }
 }
 async function bridgeStart({ name, upstream, port, model, key, token }) {
-  if (!fs.existsSync(BRIDGE_JS)) die('Körpü faylı tapılmadı (codetor-bridge.mjs).');
+  if (!fs.existsSync(BRIDGE_JS)) die('Bridge file not found (codetor-bridge.mjs).');
   fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
   token = token || crypto.randomBytes(16).toString('hex');
   const out = fs.openSync(F.log, 'a', 0o600);
   const child = spawn(process.execPath, [BRIDGE_JS], { detached: true, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, BRIDGE_PORT: String(port), BRIDGE_TOKEN: token, BRIDGE_UPSTREAM: upstream, BRIDGE_KEY: key, BRIDGE_DEFAULT_MODEL: model } });
   child.unref();
-  for (let i = 0; i < 50; i++) { if (await health(port) && pidAlive(child.pid)) break; if (i === 49) { try { process.kill(child.pid); } catch { /* */ } die(`Körpü başlamadı (port ${port} məşğul ola bilər). Loq: ${F.log}`); } await sleep(200); }
+  for (let i = 0; i < 50; i++) { if (await health(port) && pidAlive(child.pid)) break; if (i === 49) { try { process.kill(child.pid); } catch { /* */ } die(`Bridge did not start (port ${port} may be busy). Log: ${F.log}`); } await sleep(200); }
   writeJson(F.bridge, { name, upstream, port, model, token, pid: child.pid });
   return token;
 }
 
-// ---------- gizli daxiletmə (terminal) ----------
+// ---------- hidden input (terminal) ----------
 async function readSecret(prompt) {
   if (!process.stdin.isTTY) { const chunks = []; for await (const c of process.stdin) chunks.push(c); return Buffer.concat(chunks).toString().split(/\r?\n/)[0].trim(); }
   process.stderr.write(prompt);
@@ -117,26 +117,26 @@ async function readSecret(prompt) {
   });
 }
 
-// ---------- açarı söhbətə çatmadan daxil etmək (UserPromptSubmit hook) ----------
-// İstifadəçi Claude Code-un içində `/connect-key <açar>` yazır. Hook mətni modeldən ƏVVƏL tutur, açarı saxlayır və promptu BLOKLAYIR:
-// açar modelə göndərilmir və söhbət tarixçəsinə düşmür (Claude Code bloklanmış promptu kontekstdən silir).
+// ---------- entering a key without it reaching the chat (UserPromptSubmit hook) ----------
+// The user types `/connect-key <key>` inside Claude Code. The hook intercepts the text BEFORE the model, stores the key and BLOCKS the prompt:
+// the key is not sent to the model and does not enter the conversation history (Claude Code drops a blocked prompt from the context).
 const normalizeKey = (k) => String(k || '').replace(/^["'`\s]+/, '').replace(/^bearer\s+/i, '').replace(/["'`\s]+/g, '');
-const fingerprint = (k) => (k.length > 12 ? `${k.slice(0, 7)}…${k.slice(-4)}` : '***') + `, ${k.length} simvol`;
+const fingerprint = (k) => (k.length > 12 ? `${k.slice(0, 7)}…${k.slice(-4)}` : '***') + `, ${k.length} chars`;
 const PREFIX = { Anthropic: /^sk-ant-/, OpenAI: /^sk-/, DeepSeek: /^sk-/, Gemini: /^(AIza|AQ\.)/ };
 function keyWarning(name, key) {
   const base = Object.keys(PREFIX).find((n) => name.startsWith(n)); const re = base && PREFIX[base];
-  if (re && !re.test(key)) return ` Diqqət: ${base} açarları adətən belə başlamır — düzgün açardırmı?`;
-  if (key.length < 20) return ' Diqqət: açar çox qısadır, yarımçıq yapışdırılmış ola bilər.';
+  if (re && !re.test(key)) return ` Warning: ${base} keys do not usually start like this. Is it the right key?`;
+  if (key.length < 20) return ' Warning: the key is very short; it may have been pasted incompletely.';
   return '';
 }
 const PENDING_TTL = 15 * 60 * 1000;
 function cmdPending(q, model) {
-  const p = findPreset(q); const name = p ? p.name : q; if (!name) die('İstifadə: pending <provayder> [model]');
-  writeJson(F.pending, { name, model: model || '', ts: Date.now() }); console.log(`GÖZLƏYİR: ${name}. İstifadəçi bunu yazsın: /connect-key <açar>`);
+  const p = findPreset(q); const name = p ? p.name : q; if (!name) die('Usage: pending <provider> [model]');
+  writeJson(F.pending, { name, model: model || '', ts: Date.now() }); console.log(`PENDING: ${name}. The user should now type: /connect-key <key>`);
 }
 
-// Claude Code yazılmış promptu yerli jurnala (projects/**/*.jsonl, history.jsonl) da qeyd edir. Saxlanmış açarlar orada tapılsa,
-// eyni uzunluqlu "x" ilə əvəz edilir (yerində, kəsmədən: Claude Code-un əlavə yazmalarına mane olmur).
+// Claude Code also records typed prompts in local logs (projects/**/*.jsonl, history.jsonl). If a stored key is found there,
+// it is overwritten in place with the same number of "x" characters (no truncation, so Claude Code's own appends are not disturbed).
 function walkFiles(dir, out = []) { let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; } for (const e of ents) { const f = path.join(dir, e.name); if (e.isDirectory()) walkFiles(f, out); else if (/\.jsonl$/.test(e.name)) out.push(f); } return out; }
 const SCRUB_TTL = 24 * 3600 * 1000;
 function addScrub(k) { const now = Date.now(); const list = readJson(F.scrub, []).filter((e) => now - e.ts < SCRUB_TTL && e.k !== k); list.push({ k, ts: now }); writeJson(F.scrub, list); }
@@ -149,13 +149,13 @@ function scrubFiles() {
     let buf; try { buf = fs.readFileSync(f); } catch { continue; }
     const hits = []; for (const k of keys) { const kb = Buffer.from(k); let i = buf.indexOf(kb); while (i >= 0) { hits.push([i, kb.length]); i = buf.indexOf(kb, i + kb.length); } }
     if (!hits.length) continue;
-    let fd; try { fd = fs.openSync(f, 'r+'); for (const [pos, len] of hits) fs.writeSync(fd, Buffer.alloc(len, 'x'), 0, len, pos); fixed += hits.length; } catch { /* qıfıllıdır: növbəti dəfə */ } finally { if (fd !== undefined) fs.closeSync(fd); }
+    let fd; try { fd = fs.openSync(f, 'r+'); for (const [pos, len] of hits) fs.writeSync(fd, Buffer.alloc(len, 'x'), 0, len, pos); fixed += hits.length; } catch { /* locked: next time */ } finally { if (fd !== undefined) fs.closeSync(fd); }
   }
   return fixed;
 }
-async function cmdScrub(delaySec) { if (delaySec) { await sleep(Number(delaySec) * 1000); scrubFiles(); await sleep(20000); } const n = scrubFiles(); if (process.stdout.isTTY || delaySec === undefined) console.log(`Təmizləndi: ${n} yer`); }
-function scrubSoon() { try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'scrub', '4'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* səssiz */ } }
-async function cmdHookKey() { // stdin: Claude Code hook JSON ({prompt: "..."}). Aidiyyatı olmayan promptlara toxunmur.
+async function cmdScrub(delaySec) { if (delaySec) { await sleep(Number(delaySec) * 1000); scrubFiles(); await sleep(20000); } const n = scrubFiles(); if (process.stdout.isTTY || delaySec === undefined) console.log(`Scrubbed: ${n} place(s)`); }
+function scrubSoon() { try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'scrub', '4'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } }
+async function cmdHookKey() { // stdin: Claude Code hook JSON ({prompt: "..."}). Unrelated prompts are left alone.
   let raw = ''; for await (const c of process.stdin) raw += c;
   let prompt = ''; try { prompt = String(JSON.parse(raw).prompt || ''); } catch { return; }
   const m = prompt.trim().match(/^\/(?:connect:)?connect-key(?:\s+([\s\S]*))?$/);
@@ -167,54 +167,54 @@ async function cmdHookKey() { // stdin: Claude Code hook JSON ({prompt: "..."}).
   const named = args.length >= 2 && findPreset(args[0]);
   if (named) { name = named.name; keyRaw = args.slice(1).join(' '); }
   else { const pend = readJson(F.pending, null); if (pend && Date.now() - pend.ts < PENDING_TTL) name = pend.name; keyRaw = args.join(' '); }
-  if (!keyRaw) return block('Açar yazılmayıb. Belə yaz: /connect-key <açar> (və ya /connect-key gemini <açar>).');
-  if (!name) return early('Hansı provayder üçün olduğu bilinmir. Belə yaz: /connect-key gemini <açar> — və ya əvvəl /connect ilə provayderi seç.');
+  if (!keyRaw) return block('No key given. Type: /connect-key <key> (or /connect-key gemini <key>).');
+  if (!name) return early('It is not known which provider this key is for. Type: /connect-key gemini <key>, or pick a provider with /connect first.');
   const key = normalizeKey(keyRaw); putKey(name, key); scrubSoon();
   const pend0 = readJson(F.pending, null); const wasPending = !named && pend0 && pend0.name === name;
-  try { fs.unlinkSync(F.pending); } catch { /* yoxdur */ }
-  if (wasPending) { // /connect seçimindən gəlib: açarı saxlayan kimi keçidi də et
+  try { fs.unlinkSync(F.pending); } catch { /* not present */ }
+  if (wasPending) { // came from a /connect choice: switch as soon as the key is stored
     const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'use', name, ...(pend0.model ? [pend0.model] : [])], { encoding: 'utf8', env: process.env, timeout: 60000 });
     const out = String((r.stdout || '') + (r.stderr || '')).trim().split('\n').filter(Boolean).slice(0, 3).join(' ');
-    return block(`${name}: açar saxlandı (${fingerprint(key)}). ${out}${out.startsWith('TAMAM') ? '' : ' Açar düz deyilsə, yenidən yaz: /connect-key <açar>.'}${keyWarning(name, key)} Açar modelə göndərilmədi.`);
+    return block(`${name}: key saved (${fingerprint(key)}). ${out}${out.startsWith('OK') ? '' : ' If the key is wrong, type it again: /connect-key <key>.'}${keyWarning(name, key)} The key was not sent to the model.`);
   }
-  block(`${name} üçün açar saxlandı (${fingerprint(key)}). Açar modelə göndərilmədi.${keyWarning(name, key)} Davam etmək üçün: /connect ${name.split(/[\s(]/)[0].toLowerCase()}`);
+  block(`Key for ${name} saved (${fingerprint(key)}). The key was not sent to the model.${keyWarning(name, key)} To continue: /connect ${name.split(/[\s(]/)[0].toLowerCase()}`);
 }
 
 
-// ---------- əmrlər ----------
+// ---------- commands ----------
 async function cmdList() {
   const keys = readJson(F.keys, {});
-  console.log('0) Claude (öz hesabın / abunə)  açar LAZIM DEYİL: /login ilə girdiyin Claude  [abunə]  → /connect claude');
-  providers().forEach((x, i) => console.log(`${i + 1}) ${x.name}  ${x.base_url ? host(x.base_url) : x.bridge ? 'körpü → ' + host(x.bridge.upstream) : 'api.anthropic.com'}  [${x.tier || '?'} · ${x.status}]${keys[x.name] ? '  ✓ açar var' : ''}`));
+  console.log('0) Claude (your own account / subscription)  NO KEY NEEDED: the Claude you signed in to with /login  [subscription]  → /connect claude');
+  providers().forEach((x, i) => console.log(`${i + 1}) ${x.name}  ${x.base_url ? host(x.base_url) : x.bridge ? 'bridge → ' + host(x.bridge.upstream) : 'api.anthropic.com'}  [${x.tier || '?'} · ${x.status}]${keys[x.name] ? '  ✓ key saved' : ''}`));
 }
 async function cmdForget(q) {
   const keys = readJson(F.keys, {});
-  if (!q) die('İstifadə: forget <provayder> | forget all');
-  if (q === 'all') { const n = Object.keys(keys).length; writeJson(F.keys, {}); await cmdOff(); console.log(`Silindi: ${n} açar. Claude Code öz hesabına qayıtdı.`); return; }
+  if (!q) die('Usage: forget <provider> | forget all');
+  if (q === 'all') { const n = Object.keys(keys).length; writeJson(F.keys, {}); await cmdOff(); console.log(`Deleted ${n} key(s). Claude Code is back on your own account.`); return; }
   const p = findPreset(q); const name = p ? p.name : q;
-  if (!(name in keys)) { console.log(`${name} üçün saxlanmış açar yoxdur.`); return; }
+  if (!(name in keys)) { console.log(`No stored key for ${name}.`); return; }
   const active = readJson(F.state, {}).name === name; delete keys[name]; writeJson(F.keys, keys);
   if (active) await cmdOff();
-  console.log(`Silindi: ${name} açarı.${active ? ' Aktiv provayder idi, Claude Code öz hesabına qayıtdı.' : ''} Yenisini yazmaq üçün /connect ilə seç və /connect-key <açar> yaz.`);
+  console.log(`Deleted the ${name} key.${active ? ' It was the active provider, so Claude Code is back on your own account.' : ''} To add a new one, pick it with /connect and type /connect-key <key>.`);
 }
-async function cmdKeys() { const keys = readJson(F.keys, {}); providers().forEach((x, i) => console.log(`${i + 1}) ${x.name}: ${keys[x.name] ? `açar VAR (${fingerprint(keys[x.name])})` : 'açar yoxdur'}`)); }
+async function cmdKeys() { const keys = readJson(F.keys, {}); providers().forEach((x, i) => console.log(`${i + 1}) ${x.name}: ${keys[x.name] ? `key SAVED (${fingerprint(keys[x.name])})` : 'no key'}`)); }
 
 async function cmdModels(q) {
-  const p = findPreset(q); if (!p) die('Belə provayder yoxdur.');
-  const key = getKey(p.name); if (!key) die(`AÇAR_YOXDUR: ${p.name} üçün açar lazımdır (pending + /connect-key).`);
-  if (p.model) console.log(`ÖNERİLƏN (provayderin rəsmi): ${p.model}`);
+  const p = findPreset(q); if (!p) die('No such provider.');
+  const key = getKey(p.name); if (!key) die(`NO_KEY: ${p.name} needs a key (pending + /connect-key).`);
+  if (p.model) console.log(`RECOMMENDED (provider's official): ${p.model}`);
   const ids = p.bridge ? await listModelsUp(p.bridge.upstream, key) : await listModels(p.base_url || 'https://api.anthropic.com', key, p.auth || 'bearer');
-  if (!ids.length) return console.log('(servis model siyahısı vermir — adı özün yaz)');
+  if (!ids.length) return console.log('(the service gives no model list; type the model name yourself)');
   const rest = ids.filter((m) => !isFree(m));
   ids.filter(isFree).forEach((m) => console.log(`${m}  [FREE]`)); rest.slice(0, 40).forEach((m) => console.log(m));
-  if (rest.length > 40) console.log(`... və daha ${rest.length - 40} model`);
+  if (rest.length > 40) console.log(`... and ${rest.length - 40} more model(s)`);
 }
 
-const isOwnClaude = (q) => /^(claude|abun[əe]|hesab|login|default|standart)\b/i.test(String(q || '').trim());
+const isOwnClaude = (q) => /^(claude|subscription|account|login|default|standard)\b/i.test(String(q || '').trim());
 async function cmdUse(args) {
-  const q = args[0]; if (!q) die('İstifadə: use <provayder> [model] [--url ÜNVAN | --openai ÜNVAN]');
-  // "Claude" = istifadəçinin öz Claude hesabı (/login). Açar lazım deyil: provayder ayarlarını geri qaytarırıq.
-  if (isOwnClaude(q)) { await cmdOff(); if (args[1]) console.log(`Qeyd: model seçimi üçün Claude Code-da /model yaz (istənilən: ${args[1]}).`); return; }
+  const q = args[0]; if (!q) die('Usage: use <provider> [model] [--url URL | --openai URL]');
+  // "Claude" = the user's own Claude account (/login). No key needed: we just restore the provider settings.
+  if (isOwnClaude(q)) { await cmdOff(); if (args[1]) console.log(`Note: to pick a model, type /model in Claude Code (requested: ${args[1]}).`); return; }
   let model = '', urlArg = '', openai = '';
   for (let i = 1; i < args.length; i++) { if (args[i] === '--url') urlArg = args[++i] || ''; else if (args[i] === '--openai') openai = args[++i] || ''; else model = args[i]; }
   const p = findPreset(q); const name = p ? p.name : q;
@@ -222,41 +222,41 @@ async function cmdUse(args) {
   const extra = { ...(p ? p.env || {} : ADVISOR_OFF) };
   let bridge = p?.bridge ? { upstream: p.bridge.upstream, port: p.bridge.port || 18741 } : null;
   if (openai) bridge = { upstream: openai, port: 18741 };
-  if (!url && auth !== 'api_key' && !bridge) die('Ünvan lazımdır: --url https://... (Anthropic formatlı) və ya --openai https://... (OpenAI formatlı)');
-  const key = getKey(name); if (!key) die(`AÇAR_YOXDUR: ${name} üçün açar yoxdur. İstifadəçi açarı yazmalıdır: pending "${name}" işlət, sonra istifadəçi /connect-key <açar> yazsın`);
-  if (bridge && !model) die(`Model adı lazımdır: use "${name}" <model>`);
+  if (!url && auth !== 'api_key' && !bridge) die('A URL is required: --url https://... (Anthropic format) or --openai https://... (OpenAI format)');
+  const key = getKey(name); if (!key) die(`NO_KEY: no key for ${name}. The user must enter it: run pending "${name}", then the user types /connect-key <key>`);
+  if (bridge && !model) die(`A model name is required: use "${name}" <model>`);
   let useKey = key, baseUrl = url, useAuth = auth;
   await bridgeStop();
   if (bridge) { useKey = await bridgeStart({ name, ...bridge, model, key }); baseUrl = `http://127.0.0.1:${bridge.port}`; useAuth = 'bearer'; }
-  if (baseUrl && !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost))/.test(baseUrl)) { await bridgeStop(); die('Ünvan https:// ilə başlamalıdır.'); }
+  if (baseUrl && !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost))/.test(baseUrl)) { await bridgeStop(); die('The URL must start with https://.'); }
   const r = await probe(baseUrl || 'https://api.anthropic.com', useKey, model || 'claude-sonnet-4-5', useAuth);
-  if (r.status !== 200) { await bridgeStop(); die(`Yoxlama alınmadı: HTTP ${r.status} ${r.body}\nYazılmadı.`); }
+  if (r.status !== 200) { await bridgeStop(); die(`Check failed: HTTP ${r.status} ${r.body}\nNothing was written.`); }
   applySettings({ name, url: baseUrl, key: useKey, auth: useAuth, model, small: p?.small_model, extra });
-  console.log(`TAMAM: ${name}${model ? ` (model: ${model})` : ''} — yoxlama işləyir. Söhbət eyni pəncərədə davam edə bilər.`);
-  if (bridge) console.log(`Körpü işləyir (127.0.0.1:${bridge.port} → ${host(bridge.upstream)}). Dayansa: ensure`);
+  console.log(`OK: ${name}${model ? ` (model: ${model})` : ''} — check passed. The conversation can continue in the same window.`);
+  if (bridge) console.log(`Bridge running (127.0.0.1:${bridge.port} → ${host(bridge.upstream)}). If it stops: ensure`);
   console.log('Geri qaytarmaq: off');
 }
 
-async function cmdOff() { await bridgeStop(); console.log(restoreSettings() ? 'Geri qaytarıldı: Claude Code yenə Anthropic ilə işləyir.' : 'Artıq standart rejimdədir.'); }
+async function cmdOff() { await bridgeStop(); console.log(restoreSettings() ? 'Restored: Claude Code works with Anthropic again.' : 'Already in default mode.'); }
 
 async function cmdStatus() {
   const st = readJson(F.state, null); const e = readJson(SETTINGS, {}).env || {};
-  if (!st) console.log('Aktiv: Anthropic (standart). Provayder ayarlanmayıb.');
-  else { console.log(`Aktiv: ${st.name}`); console.log(`  ünvan: ${e.ANTHROPIC_BASE_URL || 'api.anthropic.com (standart)'}`); console.log(`  model: ${e.ANTHROPIC_MODEL || '(Claude Code-un seçimi)'}`); console.log(`  açar : ${e.ANTHROPIC_AUTH_TOKEN || e.ANTHROPIC_API_KEY ? 'yazılıb (göstərilmir)' : 'YOXDUR'}`); }
-  const b = readJson(F.bridge, null); if (b) console.log(`  körpü: ${await bridgeAlive() ? `işləyir (port ${b.port}, ${b.name})` : 'DAYANIB → ensure'}`);
+  if (!st) console.log('Active: Anthropic (default). No provider configured.');
+  else { console.log(`Active: ${st.name}`); console.log(`  url  : ${e.ANTHROPIC_BASE_URL || 'api.anthropic.com (default)'}`); console.log(`  model: ${e.ANTHROPIC_MODEL || '(Claude Code default)'}`); console.log(`  key  : ${e.ANTHROPIC_AUTH_TOKEN || e.ANTHROPIC_API_KEY ? 'set (not shown)' : 'NONE'}`); }
+  const b = readJson(F.bridge, null); if (b) console.log(`  bridge: ${await bridgeAlive() ? `running (port ${b.port}, ${b.name})` : 'STOPPED → ensure'}`);
 }
 
 async function cmdEnsure() {
-  const b = readJson(F.bridge, null); if (!b) return; // körpü istifadə olunmur: səssiz
+  const b = readJson(F.bridge, null); if (!b) return; // no bridge in use: silent
   if (await bridgeAlive()) return;
-  const key = getKey(b.name); if (!key) die(`AÇAR_YOXDUR: ${b.name}`);
+  const key = getKey(b.name); if (!key) die(`NO_KEY: ${b.name}`);
   try { fs.unlinkSync(F.bridge); } catch { /* */ }
   await bridgeStart({ name: b.name, upstream: b.upstream, port: b.port, model: b.model, key, token: b.token });
-  console.log(`Körpü bərpa olundu (port ${b.port}).`);
+  console.log(`Bridge restored (port ${b.port}).`);
 }
 
-// Plugin əmri /connect:connect adı ilə qeydə düşür. Çılpaq /connect üçün adi (istifadəçi səviyyəli) əmr faylı yazılır.
-// Yalnız bizim işarəli fayl yenilənir: istifadəçinin öz connect.md faylına toxunulmur.
+// A plugin command is registered as /connect:connect. For a bare /connect we write an ordinary user-level command file.
+// Only our marked file is updated: the user's own connect.md is never touched.
 const MARK = '<!-- connect-plugin:managed -->';
 function cmdSetupCommand(quiet) { for (const n of ['connect', 'connect-key']) setupOne(n, quiet); }
 function setupOne(name, quiet) {
@@ -266,14 +266,14 @@ function setupOne(name, quiet) {
   body = body.replace(/^---\n([\s\S]*?)\n---\n/, (m, fm) => `---\n${fm}\n---\n${MARK}\n`);
   const dest = path.join(CFG_DIR, 'commands', `${name}.md`);
   const cur = fs.existsSync(dest) ? fs.readFileSync(dest, 'utf8') : null;
-  if (cur !== null && !cur.includes(MARK)) { if (!quiet) console.log(`${name}.md artıq var (bizim deyil), toxunulmadı.`); return; }
+  if (cur !== null && !cur.includes(MARK)) { if (!quiet) console.log(`${name}.md already exists (not ours), left untouched.`); return; }
   if (cur === body) return;
   fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.writeFileSync(dest, body);
-  if (!quiet) console.log(`Yazıldı: ${dest} (çılpaq /connect)`);
+  if (!quiet) console.log(`Written: ${dest} (bare /connect)`);
 }
-async function cmdStartup() { try { cmdSetupCommand(true); } catch { /* səssiz */ } try { scrubFiles(); } catch { /* səssiz */ } await cmdEnsure().catch(() => {}); }
+async function cmdStartup() { try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } await cmdEnsure().catch(() => {}); }
 
-const HELP = `connect — Claude Code-un modelini bağla (Claude Code-da: /connect)
+const HELP = `connect — point Claude Code at another model/provider (in Claude Code: /connect)
   list | keys | forget <p|all> | models <p> | pending <p> | key <p> | scrub | use <p> [model] [--url U|--openai U] | status | ensure | off`;
 
 const [cmd, ...rest] = process.argv.slice(2);
@@ -284,7 +284,7 @@ try {
     case 'keys': await cmdKeys(); break;
     case 'models': await cmdModels(rest[0]); break;
     case 'use': await cmdUse(rest); break;
-    case 'key': { const p = findPreset(rest[0]); const name = p ? p.name : rest[0]; if (!name) die('İstifadə: key <provayder>'); const k = normalizeKey(await readSecret(`${name} üçün açar (görünməyəcək): `)); if (!k) die('Açar boşdur.'); putKey(name, k); console.log(`Saxlandı: ${name} (${fingerprint(k)}).${keyWarning(name, k)}`); break; }
+    case 'key': { const p = findPreset(rest[0]); const name = p ? p.name : rest[0]; if (!name) die('Usage: key <provider>'); const k = normalizeKey(await readSecret(`Key for ${name} (input hidden): `)); if (!k) die('The key is empty.'); putKey(name, k); console.log(`Saved: ${name} (${fingerprint(k)}).${keyWarning(name, k)}`); break; }
     case 'pending': cmdPending(rest[0], rest[1]); break;
     case 'hook-key': await cmdHookKey(); break;
     case 'scrub': await cmdScrub(rest[0]); break;
@@ -295,4 +295,4 @@ try {
     case 'off': await cmdOff(); break;
     default: console.log(HELP); process.exitCode = cmd && cmd !== 'help' && cmd !== '--help' ? 1 : 0;
   }
-} catch (e) { die(`Xəta: ${scrub(e.message)}`); }
+} catch (e) { die(`Error: ${scrub(e.message)}`); }

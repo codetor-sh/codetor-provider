@@ -1,10 +1,12 @@
-# GPT və Gemini ilə Claude Code (LiteLLM çeviricisi)
+# GPT and Gemini with Claude Code (LiteLLM translator)
 
-GPT və Gemini Anthropic formatında (`/v1/messages`) danışmır. Aralarına LiteLLM qoyulur: Claude Code ona Anthropic dilində yazır, o isə OpenAI/Gemini-yə çevirir.
+GPT and Gemini do not speak Anthropic's format (`/v1/messages`). LiteLLM sits in between: Claude Code talks to it in Anthropic's language and it translates to OpenAI/Gemini.
 
-**Sınanıb (2026-12-18, Mac, LiteLLM + real açarlar):** sadə sorğu və alət çağırışı (fayl yaratmaq + əmr işlətmək) həm `openai/gpt-5.4`, həm `gemini/gemini-flash-latest` ilə işlədi. Böyük layihələrdə keyfiyyət sınanmayıb.
+**Tested (2026-12-18, Mac, LiteLLM + real keys):** a simple prompt and a tool-call task (create a file + run a command) worked with both `openai/gpt-5.4` and `gemini/gemini-flash-latest`. Quality on large projects is untested.
 
-## Quraşdırma
+**Note:** this package already ships its own translator (`bridge/codetor-bridge.mjs`), used automatically for Gemini and OpenAI. LiteLLM is only an alternative.
+
+## Setup
 ```sh
 uv venv .venv && uv pip install --python .venv/bin/python 'litellm[proxy]'
 ```
@@ -19,19 +21,19 @@ model_list:
 litellm_settings: {drop_params: true, telemetry: false}
 ```
 
-Açarlar yalnız mühit dəyişəni kimi verilir (fayla və git-ə yazılmır). LiteLLM master açarsız başlamır: təsadüfi birini yarat.
+Pass keys only as environment variables (never write them to a file or to git). LiteLLM will not start without a master key: generate a random one.
 ```sh
 export LITELLM_MASTER_KEY="sk-$(openssl rand -hex 24)"
 export OPENAI_API_KEY=...   GEMINI_API_KEY=...
 .venv/bin/litellm --config config.yaml --host 127.0.0.1 --port 4000
 ```
 
-Sonra `/connect`-də `use <ad> <model> --url http://127.0.0.1:4000` (açar = master açar). **Qeyd:** paketin öz çeviricisi artıq var (Gemini/OpenAI üçün avtomatik); LiteLLM yalnız alternativdir.
+Then in `/connect` use `use <name> <model> --url http://127.0.0.1:4000` (key = the master key).
 
-## Qeydlər
-- Gemini model adları tez köhnəlir (`gemini-2.5-flash` yeni istifadəçilərə bağlandı). `-latest` alias-ı daha dayanıqlıdır.
-- Claude Code tanımadığı modeli xəbərdarlıqla qəbul edir ("unrecognized_model") və 1M kontekst fərz edir; işləməyə mane olmur.
-- Proksini yalnız 127.0.0.1-də işlət. Açıq şəbəkəyə çıxarsan master açarı güclü et.
+## Notes
+- Gemini model names go stale fast (`gemini-2.5-flash` was closed to new users). The `-latest` alias is more stable.
+- Claude Code accepts an unknown model with a warning ("unrecognized_model") and assumes a 1M context; this does not stop it from working.
+- Run the proxy on 127.0.0.1 only. If you expose it to a network, use a strong master key.
 
-## Alternativ: claude-code-router (Node)
-İctimaiyyətdə geniş yayılmış üsul: `@musistudio/claude-code-router` (`ccr`), `~/.claude-code-router/config.json`-da provayder və model xəritəsi, `ccr start` + `ccr code`. Node ilə işləyir (Python/LiteLLM-dən yüngül), Codetor-un Linux mühitində Node artıq var. **Bizdə sınanmayıb**, Android-də (Alpine) işləməsi də yoxlanmayıb. Qeyd: bəzi bələdçilər açarı `config.json`-a yazmağı məsləhət görür, bundan çəkin: açarı mühit dəyişəni kimi ver.
+## Alternative: claude-code-router (Node)
+A widely used approach: `@musistudio/claude-code-router` (`ccr`), with a provider and model map in `~/.claude-code-router/config.json`, then `ccr start` + `ccr code`. It runs on Node (lighter than Python/LiteLLM). **Not tested here**, and not checked on Android (Alpine). Some guides tell you to put the key into `config.json`; avoid that and pass the key as an environment variable.
