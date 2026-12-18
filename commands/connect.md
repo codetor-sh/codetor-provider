@@ -1,6 +1,6 @@
 ---
 description: Claude Code-un modelini bağla (OpenCode-un /connect-i kimi): provayder və model seç, açarı əlavə et, söhbətdən çıxmadan davam et
-argument-hint: [provayder] [model] | off | status
+argument-hint: [provayder] [model] | off | status | forget <provayder>
 allowed-tools: Bash(node *), AskUserQuestion
 ---
 Sən `/connect` əmrini icra edirsən. Məqsəd: istifadəçi BU SÖHBƏTDƏN ÇIXMADAN Claude Code-un modelini başqa provayderə keçirsin. Claude Code `settings.json`-dakı ayarı canlı oxuyur, keçiddən sonra söhbət eyni pəncərədə davam edir.
@@ -12,6 +12,8 @@ Alət: `node "${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs" <əmr>`. Əmrlər: `list`, 
 - İstifadəçi açarı söhbətə yazıbsa, onu İSTİFADƏ ETMƏ. Söhbət tarixçəsində qaldığı üçün onu ləğv etməyi tövsiyə et və aşağıdakı 3-cü addımı təkrarla.
 
 ## Axın
+**Arqument `forget <ad>` və ya `forget all`** (açarı sıfırla): `forget "<ad>"` (və ya `forget all`) işlət, nəticəni 1 cümlə ilə de. Açarı soruşma, göstərmə.
+
 **Arqument `off` və ya `status`:** uyğun əmri işlət, nəticəni 1 cümlə ilə de.
 
 **Arqument `claude`dırsa** (və ya "abunə", "login"): `use claude` işlət, başqa heç nə soruşma, açar istəmə.

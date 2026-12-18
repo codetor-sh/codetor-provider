@@ -187,6 +187,16 @@ async function cmdList() {
   console.log('0) Claude (öz hesabın / abunə)  açar LAZIM DEYİL: /login ilə girdiyin Claude  [abunə]  → /connect claude');
   providers().forEach((x, i) => console.log(`${i + 1}) ${x.name}  ${x.base_url ? host(x.base_url) : x.bridge ? 'körpü → ' + host(x.bridge.upstream) : 'api.anthropic.com'}  [${x.tier || '?'} · ${x.status}]${keys[x.name] ? '  ✓ açar var' : ''}`));
 }
+async function cmdForget(q) {
+  const keys = readJson(F.keys, {});
+  if (!q) die('İstifadə: forget <provayder> | forget all');
+  if (q === 'all') { const n = Object.keys(keys).length; writeJson(F.keys, {}); await cmdOff(); console.log(`Silindi: ${n} açar. Claude Code öz hesabına qayıtdı.`); return; }
+  const p = findPreset(q); const name = p ? p.name : q;
+  if (!(name in keys)) { console.log(`${name} üçün saxlanmış açar yoxdur.`); return; }
+  const active = readJson(F.state, {}).name === name; delete keys[name]; writeJson(F.keys, keys);
+  if (active) await cmdOff();
+  console.log(`Silindi: ${name} açarı.${active ? ' Aktiv provayder idi, Claude Code öz hesabına qayıtdı.' : ''} Yenisini yazmaq üçün /connect ilə seç və /connect-key <açar> yaz.`);
+}
 async function cmdKeys() { const keys = readJson(F.keys, {}); providers().forEach((x, i) => console.log(`${i + 1}) ${x.name}: ${keys[x.name] ? `açar VAR (${fingerprint(keys[x.name])})` : 'açar yoxdur'}`)); }
 
 async function cmdModels(q) {
@@ -264,12 +274,13 @@ function setupOne(name, quiet) {
 async function cmdStartup() { try { cmdSetupCommand(true); } catch { /* səssiz */ } try { scrubFiles(); } catch { /* səssiz */ } await cmdEnsure().catch(() => {}); }
 
 const HELP = `connect — Claude Code-un modelini bağla (Claude Code-da: /connect)
-  list | keys | models <p> | pending <p> | key <p> | scrub | use <p> [model] [--url U|--openai U] | status | ensure | off`;
+  list | keys | forget <p|all> | models <p> | pending <p> | key <p> | scrub | use <p> [model] [--url U|--openai U] | status | ensure | off`;
 
 const [cmd, ...rest] = process.argv.slice(2);
 try {
   switch (cmd) {
     case 'list': await cmdList(); break;
+    case 'forget': await cmdForget(rest[0]); break;
     case 'keys': await cmdKeys(); break;
     case 'models': await cmdModels(rest[0]); break;
     case 'use': await cmdUse(rest); break;
