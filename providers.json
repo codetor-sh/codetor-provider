@@ -60,6 +60,36 @@
       "env": {
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
       }
+    },
+    {
+      "name": "Gemini (Google)",
+      "base_url": "",
+      "bridge": {
+        "upstream": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "port": 18742
+      },
+      "model": "gemini-flash-latest",
+      "small_model": "",
+      "tier": "paid+free",
+      "status": "işləyir (2026-12-18, körpü ilə: gemini-flash-latest; kod yazma, çox addımlı tapşırıq və açıq söhbətdə keçid sınanıb)",
+      "env": {
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+      }
+    },
+    {
+      "name": "OpenAI (GPT)",
+      "base_url": "",
+      "bridge": {
+        "upstream": "https://api.openai.com/v1",
+        "port": 18743
+      },
+      "model": "gpt-5.4",
+      "small_model": "",
+      "tier": "paid",
+      "status": "işləyir (2026-12-18, körpü ilə: gpt-5.4; sadə sorğu və kod yazma sınanıb)",
+      "env": {
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+      }
     }
   ]
 }

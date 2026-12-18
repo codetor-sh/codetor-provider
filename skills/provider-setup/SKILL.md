@@ -12,7 +12,11 @@ Claude Code `settings.json`-dakı `env`-i canlı oxuyur: ayarı dəyişəndən s
 1. İstifadəçi söhbətdə `! codetor-provider` yazır, provayder seçir, açarı gizli sahəyə yazır.
 2. Skript üçüncü tərəf provayderlərdə `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` də yazır (Anthropic-in server aləti `advisor` başqa provayderdə HTTP 422 verir).
 3. Söhbət eyni pəncərədə davam edir. Geri qayıtmaq üçün `! codetor-provider off`.
-Sınanıb: Anthropic → DeepSeek, eyni prosesdə, yaddaş qaldı. Başqa istiqamətlər və GPT/Gemini (çevirici ilə) bu qaydada sınanmayıb.
+Sınanıb (eyni prosesdə, yaddaş qaldı): Anthropic → DeepSeek və Anthropic → Gemini (`/connect gemini`). Başqa istiqamətlər sınanmayıb.
+
+## Gemini / OpenAI: yerli çevirici (körpü)
+Bu servislər Anthropic formatını bilmir. `codetor-provider use gemini|openai` paketdəki `codetor-bridge.mjs`-i (asılılıqsız Node, yalnız 127.0.0.1) arxa planda işə salır və Claude Code-u ora yönəldir. Settings-də real açar yox, təsadüfi yerli token olur. Körpü dayanıbsa: `! codetor-provider ensure`. `off` onu söndürür.
+Öz OpenAI-formatlı ünvanı: `codetor-provider use <ad> <model> --openai https://.../v1` (açar əvvəl `key <ad>` ilə yazılır).
 
 ## Qayda (pozma)
 - **Açarı heç vaxt özün yazma, istəmə, söhbətdə göstərmə.** İstifadəçi onu yalnız skriptin gizli sahəsinə yazır.

@@ -7,6 +7,11 @@ python3 -I - "$T" <<'PY' &
 import http.server,sys,json
 class H(http.server.BaseHTTPRequestHandler):
     def do_POST(s):
+        if s.path=="/v1/chat/completions":
+            n=int(s.headers.get("content-length") or 0); s.rfile.read(n)
+            ok = s.headers.get("authorization")=="Bearer SECRET-KEY-123"
+            s.send_response(200 if ok else 401); s.send_header("content-type","application/json"); s.end_headers()
+            s.wfile.write(b'{"id":"x","choices":[{"finish_reason":"stop","message":{"content":"pong"}}],"usage":{"prompt_tokens":1,"completion_tokens":1}}' if ok else b'{"error":"bad"}'); return
         ok = s.headers.get("x-api-key")=="SECRET-KEY-123" and s.path=="/v1/messages"
         s.send_response(200 if ok else 401); s.end_headers(); s.wfile.write(b'{"type":"message"}')
     def do_GET(s):
@@ -67,4 +72,24 @@ for f in "$IB/bin/codetor-provider" "$IB/providers.json" "$IC/skills/provider-se
 unset CODETOR_PROVIDER_PRESETS
 sh "$IB/bin/codetor-provider" list | grep -q "DeepSeek" || { echo "quraşdırılmış skript presetləri tapmadı"; exit 1; }
 rm -rf "$IB" "$IC"
-echo "OK: 18 yoxlama keçdi"
+# körpü (OpenAI formatlı provayder): use → körpü işləyir → settings-də yalnız yerli token → ensure → off
+cat > "$T/presets3.json" <<'JSON'
+{"providers":[{"name":"BridgedMock","base_url":"","bridge":{"upstream":"http://127.0.0.1:18999/v1","port":18997},"model":"mock-model","tier":"paid","status":"x","env":{"CLAUDE_CODE_DISABLE_ADVISOR_TOOL":"1"}}]}
+JSON
+export CODETOR_PROVIDER_PRESETS="$T/presets3.json"
+printf %s "SECRET-KEY-123" | sh "$D/bin/codetor-provider" key BridgedMock >/dev/null 2>&1
+OUT=$(sh "$D/bin/codetor-provider" use bridgedmock 2>&1) || { echo "körpülü use alınmadı: $OUT"; exit 1; }
+echo "$OUT" | grep -q "^TAMAM" && echo "$OUT" | grep -q "Körpü işləyir" || { echo "körpü mesajı yoxdur: $OUT"; exit 1; }
+echo "$OUT" | grep -q "SECRET" && { echo "körpülü use açarı göstərdi"; exit 1; }
+curl -s -m 3 http://127.0.0.1:18997/health | grep -q ok || { echo "körpü işləmir"; exit 1; }
+node -e 'const e=require(process.argv[1]).env;if(e.ANTHROPIC_BASE_URL!=="http://127.0.0.1:18997"||e.ANTHROPIC_MODEL!=="mock-model"||!e.ANTHROPIC_AUTH_TOKEN||e.ANTHROPIC_AUTH_TOKEN==="SECRET-KEY-123")process.exit(2)' "$T/cfg/settings.json" || { echo "körpülü settings səhv (real açar settings-ə düşməməlidir)"; exit 1; }
+grep -q "SECRET-KEY-123" "$T/cfg/settings.json" && { echo "real açar settings.json-dadır"; exit 1; }
+sh "$D/bin/codetor-provider" status | grep -q "körpü: işləyir" || { echo "status körpünü göstərmir"; exit 1; }
+kill "$(node -e 'console.log(require(process.argv[1]).pid)' "$T/cfg/codetor-bridge.json")"; sleep 0.5
+sh "$D/bin/codetor-provider" status | grep -q "DAYANIB" || { echo "status dayanmış körpünü göstərmir"; exit 1; }
+sh "$D/bin/codetor-provider" ensure | grep -q "bərpa" || { echo "ensure bərpa etmədi"; exit 1; }
+curl -s -m 3 http://127.0.0.1:18997/health | grep -q ok || { echo "ensure-dən sonra körpü işləmir"; exit 1; }
+sh "$D/bin/codetor-provider" off >/dev/null
+curl -s -m 2 http://127.0.0.1:18997/health >/dev/null 2>&1 && { echo "off körpünü söndürmədi"; exit 1; }
+[ ! -f "$T/cfg/codetor-bridge.json" ] || { echo "körpü konfiqi qalıb"; exit 1; }
+echo "OK: 26 yoxlama keçdi"

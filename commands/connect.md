@@ -22,4 +22,5 @@ Sən `/connect` əmrini icra edirsən. Məqsəd: istifadəçi bu söhbətdən Ç
 ## Qeydlər (istifadəçiyə düzgün de)
 - Geri qayıtmaq: `! codetor-provider off`. Cari vəziyyət: `codetor-provider status`.
 - Başqa modellər Claude-dan zəif işləyə bilər (fayl redaktəsi, alət çağırışları). Hər modeldə eyni nəticə vəd etmə.
-- Açıq söhbətdə keçid yalnız Anthropic → DeepSeek istiqamətində sınanıb; başqa keçidlər sınanmayıb.
+- Gemini və OpenAI üçün yerli çevirici (körpü) avtomatik işə düşür, istifadəçi heç nə qurmur. Körpü dayanıbsa (məs. kompüter yenidən başlayıb): `! codetor-provider ensure`.
+- Açıq söhbətdə keçid Anthropic → DeepSeek və Anthropic → Gemini istiqamətlərində sınanıb; başqa istiqamətlər sınanmayıb.
