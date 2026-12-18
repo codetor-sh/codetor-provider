@@ -85,9 +85,10 @@ try {
   await run(['key', 'MockApi'], KEY).catch(() => {}); r = await run(['forget', 'MockBearer']); assert.match(r.stdout, /Deleted the MockBearer key/); assert.ok(!('MockBearer' in readJsonT(dataFile('keys.json')))); r = await run(['forget', 'MockBearer']); assert.match(r.stdout, /No stored key/);
   await run(['key', 'MockBearer'], KEY); await run(['use', 'MockBearer']); r = await run(['forget', 'MockBearer']); assert.match(r.stdout, /active provider/); assert.match((await run(['status'])).stdout, /default/i);
   await run(['key', 'MockBearer'], KEY); ok('forget: key deleted, a repeat says none stored, back to own account if it was active');
+  r = await run(['list', 'free']); assert.ok(!/^0\)/m.test(r.stdout)); ok('list free: filter works');
   // the shipped providers.json must be valid and complete
   const shipped = JSON.parse(fs.readFileSync(path.join(path.dirname(CLI), '..', 'providers.json'), 'utf8')).providers;
-  assert.ok(shipped.length >= 7 && shipped.every((x) => x.name && x.status && (x.base_url || x.bridge || x.auth === 'api_key'))); ok('providers.json is valid JSON with complete entries');
+  assert.ok(shipped.length >= 11 && shipped.some((x) => /free/i.test(x.tier)) && shipped.every((x) => x.name && x.status && (x.base_url || x.bridge || x.auth === 'api_key'))); ok('providers.json is valid JSON with complete entries');
   // hook: /connect-key intercepts the key before the model and blocks
   const hook = (prompt) => run(['hook-key'], JSON.stringify({ prompt }));
   r = await hook('salam, adi mesaj'); assert.equal(r.stdout.trim(), ''); ok('hook: ordinary prompts are left alone');

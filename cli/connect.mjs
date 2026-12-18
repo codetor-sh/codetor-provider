@@ -175,17 +175,18 @@ async function cmdHookKey() { // stdin: Claude Code hook JSON ({prompt: "..."}).
   if (wasPending) { // came from a /connect choice: switch as soon as the key is stored
     const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'use', name, ...(pend0.model ? [pend0.model] : [])], { encoding: 'utf8', env: process.env, timeout: 60000 });
     const out = String((r.stdout || '') + (r.stderr || '')).trim().split('\n').filter(Boolean).slice(0, 3).join(' ');
-    return block(`${name}: key saved (${fingerprint(key)}). ${out}${out.startsWith('OK') ? '' : ' If the key is wrong, type it again: /connect-key <key>.'}${keyWarning(name, key)} The key was not sent to the model.`);
+    const needModel = /model name is required/.test(out);
+    return block(`${name}: key saved (${fingerprint(key)}). ${needModel ? 'Now pick a model: type /connect ' + name.split(/[\s(]/)[0].toLowerCase() + '.' : out}${out.startsWith('OK') || needModel ? '' : ' If the key is wrong, type it again: /connect-key <key>.'}${keyWarning(name, key)} The key was not sent to the model.`);
   }
   block(`Key for ${name} saved (${fingerprint(key)}). The key was not sent to the model.${keyWarning(name, key)} To continue: /connect ${name.split(/[\s(]/)[0].toLowerCase()}`);
 }
 
 
 // ---------- commands ----------
-async function cmdList() {
+async function cmdList(filter) {
   const keys = readJson(F.keys, {});
-  console.log('0) Claude (your own account / subscription)  NO KEY NEEDED: the Claude you signed in to with /login  [subscription]  → /connect claude');
-  providers().forEach((x, i) => console.log(`${i + 1}) ${x.name}  ${x.base_url ? host(x.base_url) : x.bridge ? 'bridge → ' + host(x.bridge.upstream) : 'api.anthropic.com'}  [${x.tier || '?'} · ${x.status}]${keys[x.name] ? '  ✓ key saved' : ''}`));
+  if (filter !== 'free') console.log('0) Claude (your own account / subscription)  NO KEY NEEDED: the Claude you signed in to with /login  [subscription]  → /connect claude');
+  providers().forEach((x, i) => { if (filter === 'free' && !/free/i.test(x.tier || '')) return; console.log(`${i + 1}) ${x.name}  ${x.base_url ? host(x.base_url) : x.bridge ? 'bridge → ' + host(x.bridge.upstream) : 'api.anthropic.com'}  [${x.tier || '?'} · ${x.status}]${keys[x.name] ? '  ✓ key saved' : ''}`); });
 }
 async function cmdForget(q) {
   const keys = readJson(F.keys, {});
@@ -274,12 +275,12 @@ function setupOne(name, quiet) {
 async function cmdStartup() { try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } await cmdEnsure().catch(() => {}); }
 
 const HELP = `connect — point Claude Code at another model/provider (in Claude Code: /connect)
-  list | keys | forget <p|all> | models <p> | pending <p> | key <p> | scrub | use <p> [model] [--url U|--openai U] | status | ensure | off`;
+  list [free] | keys | forget <p|all> | models <p> | pending <p> | key <p> | scrub | use <p> [model] [--url U|--openai U] | status | ensure | off`;
 
 const [cmd, ...rest] = process.argv.slice(2);
 try {
   switch (cmd) {
-    case 'list': await cmdList(); break;
+    case 'list': await cmdList(rest[0]); break;
     case 'forget': await cmdForget(rest[0]); break;
     case 'keys': await cmdKeys(); break;
     case 'models': await cmdModels(rest[0]); break;

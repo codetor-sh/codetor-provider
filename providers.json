@@ -2,66 +2,6 @@
   "_note": "Entries marked works were tested with a real key (simple prompt + file creation/command run). The rest were written from memory and are NOT TESTED YET.",
   "providers": [
     {
-      "name": "Anthropic (your own API key)",
-      "base_url": "",
-      "auth": "api_key",
-      "model": "",
-      "small_model": "",
-      "tier": "paid",
-      "status": "works (2026-12-18, claude-haiku-5-5, coding task tested)"
-    },
-    {
-      "name": "OpenRouter",
-      "base_url": "https://openrouter.ai/api",
-      "model": "",
-      "small_model": "",
-      "tier": "paid+free",
-      "status": "untested",
-      "env": {
-        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
-      }
-    },
-    {
-      "name": "DeepSeek",
-      "base_url": "https://api.deepseek.com/anthropic",
-      "model": "deepseek-flash[1m]",
-      "small_model": "deepseek-chat",
-      "tier": "paid",
-      "status": "works (2026-12-18, official doc settings: deepseek-flash, in-session switch tested)",
-      "env": {
-        "ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek-flash[1m]",
-        "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek-flash[1m]",
-        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek-flash",
-        "CLAUDE_CODE_SUBAGENT_MODEL": "deepseek-flash",
-        "CLAUDE_CODE_EFFORT_LEVEL": "max",
-        "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "786432",
-        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
-      },
-      "source": "https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code/"
-    },
-    {
-      "name": "Moonshot Kimi",
-      "base_url": "https://api.moonshot.ai/anthropic",
-      "model": "",
-      "small_model": "",
-      "tier": "paid",
-      "status": "untested",
-      "env": {
-        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
-      }
-    },
-    {
-      "name": "Z.ai GLM",
-      "base_url": "https://api.z.ai/api/anthropic",
-      "model": "",
-      "small_model": "",
-      "tier": "paid",
-      "status": "untested",
-      "env": {
-        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
-      }
-    },
-    {
       "name": "Gemini (Google)",
       "base_url": "",
       "bridge": {
@@ -87,6 +27,126 @@
       "small_model": "",
       "tier": "paid",
       "status": "works (2026-12-18, via bridge: gpt-5.4; simple prompt and coding tested)",
+      "env": {
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+      }
+    },
+    {
+      "name": "DeepSeek",
+      "base_url": "https://api.deepseek.com/anthropic",
+      "model": "deepseek-flash[1m]",
+      "small_model": "deepseek-chat",
+      "tier": "paid",
+      "status": "works (2026-12-18, official doc settings: deepseek-flash, in-session switch tested)",
+      "env": {
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "deepseek-flash[1m]",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "deepseek-flash[1m]",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "deepseek-flash",
+        "CLAUDE_CODE_SUBAGENT_MODEL": "deepseek-flash",
+        "CLAUDE_CODE_EFFORT_LEVEL": "max",
+        "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "786432",
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+      },
+      "source": "https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code/"
+    },
+    {
+      "name": "Anthropic (your own API key)",
+      "base_url": "",
+      "auth": "api_key",
+      "model": "",
+      "small_model": "",
+      "tier": "paid",
+      "status": "works (2026-12-18, claude-haiku-5-5, coding task tested)"
+    },
+    {
+      "name": "OpenRouter",
+      "base_url": "https://openrouter.ai/api",
+      "model": "",
+      "small_model": "",
+      "tier": "paid+free (17 free models listed 2026-12-18)",
+      "status": "untested",
+      "env": {
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+      }
+    },
+    {
+      "name": "Groq (free tier)",
+      "base_url": "",
+      "bridge": {
+        "upstream": "https://api.groq.com/openai/v1",
+        "port": 18744
+      },
+      "model": "",
+      "small_model": "",
+      "tier": "free tier",
+      "status": "untested (endpoint exists; free-tier limits are unverified, check the provider's site)",
+      "env": {
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+      }
+    },
+    {
+      "name": "Cerebras (free tier)",
+      "base_url": "",
+      "bridge": {
+        "upstream": "https://api.cerebras.ai/v1",
+        "port": 18745
+      },
+      "model": "",
+      "small_model": "",
+      "tier": "free tier",
+      "status": "untested (endpoint exists; free-tier limits are unverified, check the provider's site)",
+      "env": {
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+      }
+    },
+    {
+      "name": "Mistral (free tier)",
+      "base_url": "",
+      "bridge": {
+        "upstream": "https://api.mistral.ai/v1",
+        "port": 18746
+      },
+      "model": "",
+      "small_model": "",
+      "tier": "free tier",
+      "status": "untested (endpoint exists; free-tier limits are unverified, check the provider's site)",
+      "env": {
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+      }
+    },
+    {
+      "name": "NVIDIA NIM (free credits)",
+      "base_url": "",
+      "bridge": {
+        "upstream": "https://integrate.api.nvidia.com/v1",
+        "port": 18747
+      },
+      "model": "",
+      "small_model": "",
+      "tier": "free tier",
+      "status": "untested (endpoint exists; free-tier limits are unverified, check the provider's site)",
+      "env": {
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+      }
+    },
+    {
+      "name": "Moonshot Kimi",
+      "base_url": "https://api.moonshot.ai/anthropic",
+      "model": "",
+      "small_model": "",
+      "tier": "paid",
+      "status": "untested",
+      "env": {
+        "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
+      }
+    },
+    {
+      "name": "Z.ai GLM",
+      "base_url": "https://api.z.ai/api/anthropic",
+      "model": "",
+      "small_model": "",
+      "tier": "paid",
+      "status": "untested",
       "env": {
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
       }
