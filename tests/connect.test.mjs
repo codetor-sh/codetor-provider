@@ -38,6 +38,7 @@ await new Promise((r) => mock.listen(MOCK_PORT, '127.0.0.1', r));
 const env = { ...process.env, CLAUDE_CONFIG_DIR: CFG, CONNECT_PRESETS: presets, CONNECT_NO_BROWSER: '1' };
 for (const k of Object.keys(env)) if (k.startsWith('ANTHROPIC')) delete env[k];
 // spawnSync saxta serveri (eyni proses) bloklayardı: asinxron işlədirik
+const readJsonT = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 const run = (args, input) => new Promise((resolve) => {
   const c = spawn(process.execPath, [CLI, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] }); let stdout = '', stderr = '';
   c.stdout.on('data', (d) => (stdout += d)); c.stderr.on('data', (d) => (stderr += d));
@@ -77,14 +78,21 @@ try {
   const before = fs.readFileSync(SETTINGS, 'utf8'); r = await run(['use', 'mockbearer']); assert.equal(r.status, 1); assert.match(r.stderr, /Yazılmadı/); assert.equal(fs.readFileSync(SETTINGS, 'utf8'), before); ok('səhv açar: yoxlama keçmir, settings dəyişmir');
   r = await run(['key', 'MockBearer'], KEY);
 
-  // brauzer formu: açar söhbətə düşmədən saxlanır
-  r = await run(['key-form', 'NewProv']); assert.match(r.stdout, /FORM_AÇILDI/); const url = r.stdout.match(/http:\/\/127\.0\.0\.1:\d+\/k\/[0-9a-f]+/)[0];
-  assert.equal((await fetch(url.replace(/\/k\/.*/, '/k/wrong'))).status, 404);
-  const g = await fetch(url); assert.equal(g.status, 200); assert.match(await g.text(), /type="password"/);
-  const p = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'key=' + encodeURIComponent('FORM-KEY-777') }); assert.equal(p.status, 200);
-  assert.equal(JSON.parse(fs.readFileSync(dataFile('keys.json'), 'utf8')).NewProv, 'FORM-KEY-777'); await new Promise((r2) => setTimeout(r2, 1500));
-  await assert.rejects(fetch(url)); ok('key-form: yerli form açılır, açar saxlanır, yanlış yol 404, bir dəfəlikdir');
+  // hook: /connect-key açarı modeldən əvvəl tutur və bloklayır
+  const hook = (prompt) => run(['hook-key'], JSON.stringify({ prompt }));
+  r = await hook('salam, adi mesaj'); assert.equal(r.stdout.trim(), ''); ok('hook: adi prompta toxunmur');
+  r = await hook('/connect-key mockbearer  "Bearer sk-test-KEY1234567890abcd"  '); let hj = JSON.parse(r.stdout); assert.equal(hj.decision, 'block'); assert.ok(!r.stdout.includes('KEY1234567890abcd')); assert.match(hj.reason, /açar saxlandı \(sk-test…abcd, 25 simvol\)/);
+  assert.equal(JSON.parse(fs.readFileSync(dataFile('keys.json'), 'utf8')).MockBearer, 'sk-test-KEY1234567890abcd'); ok('hook: açar saxlanır (Bearer/dırnaq təmizlənir), bloklanır, cavabda açar yoxdur, barmaq izi var');
+  await run(['pending', 'NewProv']); r = await hook('/connect-key PENDING-KEY-ABCDEFGHIJK-1234'); assert.equal(JSON.parse(fs.readFileSync(dataFile('keys.json'), 'utf8')).NewProv, 'PENDING-KEY-ABCDEFGHIJK-1234'); ok('hook: pending provayderə yazılır');
+  r = await hook('/connect-key zzzkey-LONGER-than12'); assert.match(JSON.parse(r.stdout).reason, /Hansı provayder/); assert.ok(readJsonT(dataFile('scrub.json')).some((e) => e.k === 'zzzkey-LONGER-than12')); r = await hook('/connect-key'); assert.match(JSON.parse(r.stdout).reason, /Açar yazılmayıb/); ok('hook: provayder/açar çatışmayanda başa düşülən xəta');
+  await run(['key', 'MockBearer'], KEY);
+  // scrub: jurnallardan açarı eyni uzunluqla silir
+  const proj = path.join(CFG, 'projects', 'p'); fs.mkdirSync(proj, { recursive: true });
+  const line = JSON.stringify({ type: 'queue-operation', content: '/connect-key ' + KEY }) + '\nbaşqa sətir\n'; fs.writeFileSync(path.join(proj, 's.jsonl'), line); fs.writeFileSync(path.join(CFG, 'history.jsonl'), line);
+  r = await run(['scrub']); assert.match(r.stdout, /Təmizləndi: 2/); for (const f of [path.join(proj, 's.jsonl'), path.join(CFG, 'history.jsonl')]) { const c = fs.readFileSync(f, 'utf8'); assert.ok(!c.includes(KEY)); assert.equal(c.length, line.length); assert.ok(c.includes('başqa sətir')); }
+  ok('scrub: jurnaldan və history-dən açar silinir, uzunluq və qalan məzmun qalır');
 
+  // (köhnə brauzer formu ləğv edildi)
   // körpü
   r = await run(['use', 'mockbridged']); assert.equal(r.status, 0, r.stderr + r.stdout); assert.match(r.stdout, /Körpü işləyir/); assert.ok(await bridgeUp());
   e = settings().env; assert.equal(e.ANTHROPIC_BASE_URL, `http://127.0.0.1:${BR_PORT}`); assert.notEqual(e.ANTHROPIC_AUTH_TOKEN, KEY); assert.ok(!fs.readFileSync(SETTINGS, 'utf8').includes(KEY)); ok('körpü: işə düşür, settings-də real açar yoxdur');

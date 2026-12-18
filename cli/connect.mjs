@@ -15,7 +15,7 @@ const ROOT = path.resolve(HERE, '..');
 const CFG_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const SETTINGS = path.join(CFG_DIR, 'settings.json');
 const DATA = process.env.CONNECT_DATA_DIR || path.join(CFG_DIR, 'connect');
-const F = { keys: path.join(DATA, 'keys.json'), state: path.join(DATA, 'state.json'), bridge: path.join(DATA, 'bridge.json'), log: path.join(DATA, 'bridge.log'), pending: path.join(DATA, 'pending.json'), backup: path.join(CFG_DIR, 'settings.json.connect.bak') };
+const F = { keys: path.join(DATA, 'keys.json'), state: path.join(DATA, 'state.json'), bridge: path.join(DATA, 'bridge.json'), log: path.join(DATA, 'bridge.log'), pending: path.join(DATA, 'pending.json'), scrub: path.join(DATA, 'scrub.json'), backup: path.join(CFG_DIR, 'settings.json.connect.bak') };
 const PRESETS = process.env.CONNECT_PRESETS || path.join(ROOT, 'providers.json');
 const BRIDGE_JS = process.env.CONNECT_BRIDGE || path.join(ROOT, 'bridge', 'codetor-bridge.mjs');
 const ADVISOR_OFF = { CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' }; // Anthropic-in server aləti üçüncü tərəfdə HTTP 422 verir
@@ -120,7 +120,7 @@ async function readSecret(prompt) {
 // ---------- açarı söhbətə çatmadan daxil etmək (UserPromptSubmit hook) ----------
 // İstifadəçi Claude Code-un içində `/connect-key <açar>` yazır. Hook mətni modeldən ƏVVƏL tutur, açarı saxlayır və promptu BLOKLAYIR:
 // açar modelə göndərilmir və söhbət tarixçəsinə düşmür (Claude Code bloklanmış promptu kontekstdən silir).
-const normalizeKey = (k) => String(k || '').replace(/^\s*(bearer\s+)/i, '').replace(/["'`\s]+/g, '');
+const normalizeKey = (k) => String(k || '').replace(/^["'`\s]+/, '').replace(/^bearer\s+/i, '').replace(/["'`\s]+/g, '');
 const fingerprint = (k) => (k.length > 12 ? `${k.slice(0, 7)}…${k.slice(-4)}` : '***') + `, ${k.length} simvol`;
 const PREFIX = { Anthropic: /^sk-ant-/, OpenAI: /^sk-/, DeepSeek: /^sk-/, Gemini: /^(AIza|AQ\.)/ };
 function keyWarning(name, key) {
@@ -134,20 +134,42 @@ function cmdPending(q) {
   const p = findPreset(q); const name = p ? p.name : q; if (!name) die('İstifadə: pending <provayder>');
   writeJson(F.pending, { name, ts: Date.now() }); console.log(`GÖZLƏYİR: ${name}. İstifadəçi bunu yazsın: /connect-key <açar>`);
 }
+
+// Claude Code yazılmış promptu yerli jurnala (projects/**/*.jsonl, history.jsonl) da qeyd edir. Saxlanmış açarlar orada tapılsa,
+// eyni uzunluqlu "x" ilə əvəz edilir (yerində, kəsmədən: Claude Code-un əlavə yazmalarına mane olmur).
+function walkFiles(dir, out = []) { let ents = []; try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; } for (const e of ents) { const f = path.join(dir, e.name); if (e.isDirectory()) walkFiles(f, out); else if (/\.jsonl$/.test(e.name)) out.push(f); } return out; }
+const SCRUB_TTL = 24 * 3600 * 1000;
+function addScrub(k) { const now = Date.now(); const list = readJson(F.scrub, []).filter((e) => now - e.ts < SCRUB_TTL && e.k !== k); list.push({ k, ts: now }); writeJson(F.scrub, list); }
+function scrubFiles() {
+  const pend = readJson(F.scrub, []).filter((e) => Date.now() - e.ts < SCRUB_TTL).map((e) => e.k);
+  const keys = [...new Set([...Object.values(readJson(F.keys, {})), ...pend])].filter((k) => k && k.length >= 12); if (!keys.length) return 0;
+  const files = [...walkFiles(path.join(CFG_DIR, 'projects')), path.join(CFG_DIR, 'history.jsonl')].filter((f) => fs.existsSync(f));
+  let fixed = 0;
+  for (const f of files) {
+    let buf; try { buf = fs.readFileSync(f); } catch { continue; }
+    const hits = []; for (const k of keys) { const kb = Buffer.from(k); let i = buf.indexOf(kb); while (i >= 0) { hits.push([i, kb.length]); i = buf.indexOf(kb, i + kb.length); } }
+    if (!hits.length) continue;
+    let fd; try { fd = fs.openSync(f, 'r+'); for (const [pos, len] of hits) fs.writeSync(fd, Buffer.alloc(len, 'x'), 0, len, pos); fixed += hits.length; } catch { /* qıfıllıdır: növbəti dəfə */ } finally { if (fd !== undefined) fs.closeSync(fd); }
+  }
+  return fixed;
+}
+async function cmdScrub(delaySec) { if (delaySec) { await sleep(Number(delaySec) * 1000); scrubFiles(); await sleep(20000); } const n = scrubFiles(); if (process.stdout.isTTY || delaySec === undefined) console.log(`Təmizləndi: ${n} yer`); }
+function scrubSoon() { try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'scrub', '4'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* səssiz */ } }
 async function cmdHookKey() { // stdin: Claude Code hook JSON ({prompt: "..."}). Aidiyyatı olmayan promptlara toxunmur.
   let raw = ''; for await (const c of process.stdin) raw += c;
   let prompt = ''; try { prompt = String(JSON.parse(raw).prompt || ''); } catch { return; }
   const m = prompt.trim().match(/^\/(?:connect:)?connect-key(?:\s+([\s\S]*))?$/);
   if (!m) return;
-  const block = (reason) => { console.log(JSON.stringify({ decision: 'block', reason })); };
   const args = (m[1] || '').trim().split(/\s+/).filter(Boolean);
+  const block = (reason) => { console.log(JSON.stringify({ decision: 'block', reason })); };
+  const early = (reason) => { const raw = args.join(''); if (raw.length >= 12) { addScrub(normalizeKey(args.join(' '))); scrubSoon(); } block(reason); };
   let name = '', keyRaw = '';
   const named = args.length >= 2 && findPreset(args[0]);
-  if (named) { name = named.name; keyRaw = args.slice(1).join(''); }
-  else { const pend = readJson(F.pending, null); if (pend && Date.now() - pend.ts < PENDING_TTL) name = pend.name; keyRaw = args.join(''); }
+  if (named) { name = named.name; keyRaw = args.slice(1).join(' '); }
+  else { const pend = readJson(F.pending, null); if (pend && Date.now() - pend.ts < PENDING_TTL) name = pend.name; keyRaw = args.join(' '); }
   if (!keyRaw) return block('Açar yazılmayıb. Belə yaz: /connect-key <açar> (və ya /connect-key gemini <açar>).');
-  if (!name) return block('Hansı provayder üçün olduğu bilinmir. Belə yaz: /connect-key gemini <açar> — və ya əvvəl /connect ilə provayderi seç.');
-  const key = normalizeKey(keyRaw); putKey(name, key);
+  if (!name) return early('Hansı provayder üçün olduğu bilinmir. Belə yaz: /connect-key gemini <açar> — və ya əvvəl /connect ilə provayderi seç.');
+  const key = normalizeKey(keyRaw); putKey(name, key); scrubSoon();
   try { fs.unlinkSync(F.pending); } catch { /* yoxdur */ }
   block(`${name} üçün açar saxlandı (${fingerprint(key)}). Açar modelə göndərilmədi.${keyWarning(name, key)} Davam etmək üçün: /connect ${name.split(/[\s(]/)[0].toLowerCase()}`);
 }
@@ -229,10 +251,10 @@ function setupOne(name, quiet) {
   fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.writeFileSync(dest, body);
   if (!quiet) console.log(`Yazıldı: ${dest} (çılpaq /connect)`);
 }
-async function cmdStartup() { try { cmdSetupCommand(true); } catch { /* səssiz */ } await cmdEnsure().catch(() => {}); }
+async function cmdStartup() { try { cmdSetupCommand(true); } catch { /* səssiz */ } try { scrubFiles(); } catch { /* səssiz */ } await cmdEnsure().catch(() => {}); }
 
 const HELP = `connect — Claude Code-un modelini bağla (Claude Code-da: /connect)
-  list | keys | models <p> | pending <p> | key <p> | hook-key | use <p> [model] [--url U|--openai U] | status | ensure | off`;
+  list | keys | models <p> | pending <p> | key <p> | scrub | use <p> [model] [--url U|--openai U] | status | ensure | off`;
 
 const [cmd, ...rest] = process.argv.slice(2);
 try {
@@ -244,6 +266,7 @@ try {
     case 'key': { const p = findPreset(rest[0]); const name = p ? p.name : rest[0]; if (!name) die('İstifadə: key <provayder>'); const k = normalizeKey(await readSecret(`${name} üçün açar (görünməyəcək): `)); if (!k) die('Açar boşdur.'); putKey(name, k); console.log(`Saxlandı: ${name} (${fingerprint(k)}).${keyWarning(name, k)}`); break; }
     case 'pending': cmdPending(rest[0]); break;
     case 'hook-key': await cmdHookKey(); break;
+    case 'scrub': await cmdScrub(rest[0]); break;
     case 'status': await cmdStatus(); break;
     case 'ensure': await cmdEnsure(); break;
     case 'startup': await cmdStartup(); break;

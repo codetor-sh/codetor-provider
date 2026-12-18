@@ -15,7 +15,7 @@ Lokal qovluqdan: `/plugin marketplace add /yol/codetor-provider`.
 
 ## İstifadə
 - `/connect` — siyahı çıxır, provayderi və modeli seçirsən.
-- Açar yoxdursa, **yerli brauzer forması** açılır (açar söhbətə düşmür, yalnız bu kompüterdə saxlanır).
+- Açar yoxdursa, Claude Code-un içində yaz: `/connect-key <açar>`. Plugin-in hook-u bu mətni modeldən əvvəl tutur, saxlayır və bloklayır: açar modelə getmir, jurnaldan silinir. Saxlananda barmaq izi göstərilir (başlanğıc, son 4 simvol, uzunluq) ki, düz yazdığını yoxlaya biləsən.
 - `/connect gemini` — qısa yol. `/connect status`, `/connect off` — vəziyyət və geri qayıtmaq.
 
 ## Necə işləyir
