@@ -25,4 +25,12 @@ node -e 'const c=require(process.argv[1]);const e=c.env;if(e.ANTHROPIC_MODEL!=="
 # səhv açar: yazılmasın
 printf '0\nhttp://127.0.0.1:18999\n\nWRONG\nn\n' | sh "$D/bin/codetor-provider" set >/dev/null 2>&1 && { echo "səhv açar yazıldı"; exit 1; }
 node -e 'const e=require(process.argv[1]).env;if(e.ANTHROPIC_BASE_URL)process.exit(2)' "$T/cfg/settings.json" || { echo "səhv açar settings-ə düşdü"; exit 1; }
-echo "OK: 6 yoxlama keçdi"
+# api_key rejimi (Anthropic öz açarı): ANTHROPIC_API_KEY yazılır, AUTH_TOKEN yox; rejim dəyişəndə qalıq qalmır
+cat > "$T/presets.json" <<'JSON'
+{"providers":[{"name":"MockAnthropic","base_url":"http://127.0.0.1:18999","auth":"api_key","model":"","small_model":"","status":"x"}]}
+JSON
+printf '1\n\nSECRET-KEY-123\n' | CODETOR_PROVIDER_PRESETS="$T/presets.json" sh "$D/bin/codetor-provider" set >/dev/null 2>&1 || { echo "api_key set alınmadı"; exit 1; }
+node -e 'const e=require(process.argv[1]).env;if(e.ANTHROPIC_API_KEY!=="SECRET-KEY-123"||e.ANTHROPIC_AUTH_TOKEN||e.ANTHROPIC_MODEL)process.exit(2)' "$T/cfg/settings.json" || { echo "api_key rejimi səhv"; exit 1; }
+sh "$D/bin/codetor-provider" off >/dev/null
+node -e 'const c=require(process.argv[1]);const e=c.env;if(e.ANTHROPIC_API_KEY||e.ANTHROPIC_BASE_URL||e.ANTHROPIC_MODEL!=="old-model"||e.FOO!=="1")process.exit(2)' "$T/cfg/settings.json" || { echo "api_key off səhv"; exit 1; }
+echo "OK: 8 yoxlama keçdi"

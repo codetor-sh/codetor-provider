@@ -22,11 +22,13 @@ json_apply() { node -e '
   const read=f=>{try{return JSON.parse(fs.readFileSync(f,"utf8"))}catch{return {}}};
   const cfg=read(s); cfg.env=cfg.env||{};
   if(op==="set"){
-    const keys={ANTHROPIC_BASE_URL:process.env.CP_URL,ANTHROPIC_AUTH_TOKEN:process.env.CP_KEY};
-    if(process.env.CP_MODEL) keys.ANTHROPIC_MODEL=process.env.CP_MODEL;
-    if(process.env.CP_SMALL) keys.ANTHROPIC_SMALL_FAST_MODEL=process.env.CP_SMALL;
+    // İdarə olunan açarlar: hamısının köhnə dəyəri yadda saxlanır, istifadə olunmayanlar silinir (rejim dəyişəndə qalıq qalmasın).
+    const useKey=process.env.CP_AUTH==="api_key";
+    const want={ANTHROPIC_BASE_URL:process.env.CP_URL||null,
+      ANTHROPIC_AUTH_TOKEN:useKey?null:process.env.CP_KEY, ANTHROPIC_API_KEY:useKey?process.env.CP_KEY:null,
+      ANTHROPIC_MODEL:process.env.CP_MODEL||null, ANTHROPIC_SMALL_FAST_MODEL:process.env.CP_SMALL||null};
     const prev=read(st).previous||{};
-    for(const k of Object.keys(keys)){ if(!(k in prev)) prev[k]=cfg.env[k]===undefined?null:cfg.env[k]; cfg.env[k]=keys[k]; }
+    for(const [k,v] of Object.entries(want)){ if(!(k in prev)) prev[k]=cfg.env[k]===undefined?null:cfg.env[k]; if(v===null) delete cfg.env[k]; else cfg.env[k]=v; }
     fs.writeFileSync(st,JSON.stringify({previous:prev,name:process.env.CP_NAME||"custom"},null,2),{mode:0o600});
   } else if(op==="off"){
     const prev=read(st).previous||{};
@@ -46,8 +48,10 @@ preset_field() { node -e '
   console.log(p?String(p[process.argv[3]]||""):"")' "$PRESETS" "$1" "$2"; }
 
 # Açarı HEÇ VAXT argv-də göstərmədən yoxla: curl konfiqini stdin-dən oxuyur.
-probe() { # $1 url  $2 key  $3 model
-  printf 'header = "x-api-key: %s"\nheader = "Authorization: Bearer %s"\n' "$2" "$2" |
+probe() { # $1 url  $2 key  $3 model  $4 auth (api_key | bearer)
+  if [ "${4:-bearer}" = "api_key" ]; then hdr=$(printf 'header = "x-api-key: %s"\n' "$2")
+  else hdr=$(printf 'header = "Authorization: Bearer %s"\nheader = "x-api-key: %s"\n' "$2" "$2"); fi
+  printf '%s\n' "$hdr" |
   curl -sS -m 40 -o /tmp/.cp_probe.$$ -w '%{http_code}' -K - \
     -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' \
     -d "{\"model\":\"$3\",\"max_tokens\":8,\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}" \
@@ -59,8 +63,8 @@ cmd_list() { presets_list || die "providers.json tapılmadı"; }
 cmd_status() {
   if [ -f "$STATE" ]; then
     node -e 'const e=(()=>{try{return JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).env||{}}catch{return {}}})();
-      console.log("Aktiv: başqa provayder");console.log("  ünvan:",e.ANTHROPIC_BASE_URL);console.log("  model:",e.ANTHROPIC_MODEL||"(Claude Code-un seçimi)");
-      console.log("  açar :",e.ANTHROPIC_AUTH_TOKEN?"yazılıb (göstərilmir)":"YOXDUR")' "$SETTINGS"
+      console.log("Aktiv: başqa provayder");console.log("  ünvan:",e.ANTHROPIC_BASE_URL||"api.anthropic.com (standart)");console.log("  model:",e.ANTHROPIC_MODEL||"(Claude Code-un seçimi)");
+      console.log("  açar :",(e.ANTHROPIC_AUTH_TOKEN||e.ANTHROPIC_API_KEY)?"yazılıb (göstərilmir)":"YOXDUR")' "$SETTINGS"
   else echo "Aktiv: Anthropic (standart). Provayder ayarlanmayıb."; fi
 }
 
@@ -74,24 +78,25 @@ cmd_set() {
   echo "Provayder seç:"; presets_list 2>/dev/null || true
   echo "0) Öz ünvanım (məs. öz serverim / LiteLLM)"
   printf 'Nömrə: '; read -r n
-  name=custom; url=""; model=""; small=""
+  name=custom; url=""; model=""; small=""; auth=bearer
   if [ "$n" != "0" ] && [ -n "$n" ]; then
-    url=$(preset_field "$n" base_url); model=$(preset_field "$n" model); small=$(preset_field "$n" small_model); name=$(preset_field "$n" name)
-    [ -n "$url" ] || die "Belə nömrə yoxdur."
+    url=$(preset_field "$n" base_url); model=$(preset_field "$n" model); small=$(preset_field "$n" small_model); name=$(preset_field "$n" name); auth=$(preset_field "$n" auth); [ -n "$auth" ] || auth=bearer
+    [ -n "$name" ] || die "Belə nömrə yoxdur."
   fi
-  if [ -z "$url" ]; then printf 'API ünvanı (https://...): '; read -r url; fi
-  case "$url" in https://*|http://127.0.0.1*|http://localhost*) ;; *) die "Ünvan https:// ilə başlamalıdır (yalnız lokal test üçün http://127.0.0.1).";; esac
+  if [ -z "$url" ] && [ "$auth" = "bearer" ]; then printf 'API ünvanı (https://...): '; read -r url; fi
+  probe_url=${url:-https://api.anthropic.com}
+  case "$probe_url" in https://*|http://127.0.0.1*|http://localhost*) ;; *) die "Ünvan https:// ilə başlamalıdır (yalnız lokal test üçün http://127.0.0.1).";; esac
   printf 'Model [%s]: ' "${model:-boş buraxsan Claude Code seçir}"; read -r m; [ -n "$m" ] && model=$m
   printf 'Açar (yazdığın görünməyəcək): '
   stty -echo 2>/dev/null || true; read -r key; stty echo 2>/dev/null || true; echo
   [ -n "$key" ] || die "Açar boşdur."
   [ -f "$SETTINGS" ] && [ ! -f "$BACKUP" ] && cp "$SETTINGS" "$BACKUP"
-  code=$(probe "$url" "$key" "${model:-claude-sonnet-4-5}")
+  code=$(probe "$probe_url" "$key" "${model:-claude-sonnet-4-5}" "$auth")
   if [ "$code" = "200" ]; then echo "Yoxlama: işləyir (HTTP 200)."
   else printf 'Yoxlama: HTTP %s.' "$code"; head -c 300 /tmp/.cp_probe.$$ 2>/dev/null | tr -d '\r'; echo
        printf 'Yenə də yazılsın? [y/N] '; read -r a; [ "$a" = "y" ] || { rm -f /tmp/.cp_probe.$$; die "Yazılmadı."; }; fi
   rm -f /tmp/.cp_probe.$$
-  CP_URL="$url" CP_KEY="$key" CP_MODEL="$model" CP_SMALL="$small" CP_NAME="$name" run_json set
+  CP_AUTH="$auth" CP_URL="$url" CP_KEY="$key" CP_MODEL="$model" CP_SMALL="$small" CP_NAME="$name" run_json set
   echo "Yazıldı. Claude Code-u yenidən aç. Geri qaytarmaq: codetor-provider off"
 }
 
