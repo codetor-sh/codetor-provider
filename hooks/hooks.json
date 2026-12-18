@@ -2,6 +2,9 @@
   "hooks": {
     "SessionStart": [
       { "matcher": "startup", "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs\" startup" } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs\" hook-key" } ] }
     ]
   }
 }

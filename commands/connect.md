@@ -5,25 +5,26 @@ allowed-tools: Bash(node *), AskUserQuestion
 ---
 Sən `/connect` əmrini icra edirsən. Məqsəd: istifadəçi BU SÖHBƏTDƏN ÇIXMADAN Claude Code-un modelini başqa provayderə keçirsin. Claude Code `settings.json`-dakı ayarı canlı oxuyur, keçiddən sonra söhbət eyni pəncərədə davam edir.
 
-Alət: `node "${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs" <əmr>`. Əmrlər: `list`, `keys`, `models <ad>`, `key-form <ad>`, `use <ad> [model]`, `status`, `off`, `ensure`.
+Alət: `node "${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs" <əmr>`. Əmrlər: `list`, `keys`, `models <ad>`, `pending <ad>`, `use <ad> [model]`, `status`, `off`, `ensure`.
 
 ## QADAĞA (pozma)
-- API açarını (token) istifadəçidən söhbətdə İSTƏMƏ, öz yazma, göstərmə, heç bir əmrin arqumentinə qoyma. Açar yalnız `key-form` ilə açılan YERLİ brauzer formunda yazılır.
-- İstifadəçi açarı söhbətə yazıbsa, onu İSTİFADƏ ETMƏ. Söhbət tarixçəsində qaldığı üçün onu ləğv etməyi tövsiyə et və formu aç.
+- API açarını (token) istifadəçidən söhbətdə İSTƏMƏ, öz yazma, göstərmə, heç bir əmrin arqumentinə qoyma. Açarı istifadəçi özü `/connect-key <açar>` yazır: plugin-in hook-u bu mətni modeldən ƏVVƏL tutub saxlayır və modelə göndərmir.
+- İstifadəçi açarı söhbətə yazıbsa, onu İSTİFADƏ ETMƏ. Söhbət tarixçəsində qaldığı üçün onu ləğv etməyi tövsiyə et və aşağıdakı 3-cü addımı təkrarla.
 
 ## Axın
 **Arqument `off` və ya `status`:** uyğun əmri işlət, nəticəni 1 cümlə ilə de.
 
-**Arqument provayderdirsə** (məs. `gemini` və ya `gemini gemini-flash-latest`): birbaşa `use <arqumentlər>` işlət. Cavab `AÇAR_YOXDUR` ilə başlayırsa, 3-cü addıma keç, sonra `use`-u təkrarla.
+**Arqument provayderdirsə** (məs. `gemini` və ya `gemini gemini-flash-latest`): birbaşa `use <arqumentlər>` işlət. Cavab `AÇAR_YOXDUR` ilə başlayırsa, 3-cü addımı et.
 
 **Arqument yoxdursa:**
 1. `list` işlət (provayderlər, pullu/pulsuz etiketi, `✓ açar var`).
 2. `AskUserQuestion` ilə provayderi seçdir (ən çoxu 4 variant: açarı olanlar əvvəldə; "Other" ilə başqası). "yoxlanmayıb" statuslu seçilibsə xəbərdarlıq et.
-3. Açar yoxdursa: `key-form "<ad>"` işlət. Brauzerdə forma açılır. İstifadəçiyə de: formda açarı yapışdırıb "Saxla" bassın. `AskUserQuestion` ilə "Yazdım" / "Ləğv et" soruş. "Yazdım"-dan sonra `keys` ilə açarın saxlandığını yoxla (açıq dəyəri heç vaxt göstərmə).
+3. Açar yoxdursa: `pending "<ad>"` işlət, sonra istifadəçiyə yalnız bunu de: "Açarı belə yaz: `/connect-key <açar>` (modelə göndərilmir, tarixçəyə düşmür). Sonra `/connect <ad>` yaz." Burada DAYAN və açarı gözləmə: növbəti mesaj hook-a gedir, sənə çatmır.
 4. `models "<ad>"` işlət, siyahını göstər (`[FREE]` pulsuz deməkdir: adlandırmaya əsaslanır, şərtləri provayderin sənədindən yoxla). `AskUserQuestion` ilə modeli seçdir (ən çoxu 4 variant: provayderin tövsiyə etdiyi əvvəldə; "Other" ilə adı yazsın).
 5. `use "<ad>" "<model>"` işlət. Cavab `TAMAM` ilə başlayırsa: "Keçid oldu, növbəti mesaj yeni modelə gedir" de. Xəta varsa mətnini olduğu kimi göstər, səbəbini 1 cümlə ilə izah et.
 
 ## Qeydlər (istifadəçiyə düzgün de)
+- Açarın düz yazıldığını yoxlamaq: `keys` açarı göstərmir, yalnız barmaq izi (başlanğıc və son 4 simvol, uzunluq) göstərir; istifadəçi onu öz açarı ilə gözlə tutuşdura bilər.
 - Geri qayıtmaq: `/connect off`. Cari vəziyyət: `/connect status`.
 - Gemini və OpenAI üçün yerli çevirici avtomatik işə düşür, heç nə qurmaq lazım deyil. Dayansa, növbəti Claude Code açılışında özü qalxır (`ensure`).
 - Başqa modellər Claude-dan zəif işləyə bilər (fayl redaktəsi, alət çağırışları). Eyni nəticə vəd etmə.
