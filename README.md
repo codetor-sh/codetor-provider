@@ -43,3 +43,13 @@ Providers that speak Anthropic's format (DeepSeek, Kimi, GLM, Anthropic) are cal
 node tests/connect.test.mjs   # CLI: key store, switching, restore, key hook, log scrubbing, translator lifecycle
 node tests/bridge.test.mjs    # translator: text, streaming, tool calls, Gemini signature, no key leaks
 ```
+
+## Troubleshooting (Common Questions)
+- **Q: How do I know if Node.js is installed?**  
+  A: Claude Code already runs on Node.js 18+, so `/connect` works out of the box. If Node is missing for any reason, the plugin tells you the exact install command for your system.
+- **Q: What if I pasted a wrong API key?**  
+  A: The plugin tests the key instantly. If it is rejected, it won't save it and will ask you to paste a valid one. You can also delete any saved key at any time with `/connect forget <provider>`.
+- **Q: Does my API key go to the chat or server logs?**  
+  A: Never. The key stays locally on your computer (`keys.json` with secure `0600` permissions) and is sent directly to the provider's API endpoint. It never appears in your chat messages or prompt history.
+- **Q: How do I check which model is running right now?**  
+  A: Type `/connect status`.
