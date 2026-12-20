@@ -13,21 +13,19 @@ Inside Claude Code the same is `/plugin install connect --marketplace codetor-sh
 
 Update: `claude plugin marketplace update codetor && claude plugin update connect@codetor`, then restart Claude Code.
 
-## Usage
-- `/connect` opens a dialog **inside the terminal**, like OpenCode's: a search field, Popular and Other providers, then an `API key` field (only when no key is saved yet), then the model list with `Free` marks and context sizes. Arrows move, Enter selects, Esc closes. The key typed into the dialog goes to the plugin only: it is never sent to the model and never written to the chat or its logs. As in OpenCode, the key is visible while you type it.
-- The dialog needs a Claude Code build with plugin modules (tested on 2.1.345). On older builds `/connect` falls back to a chat flow: Claude shows the list and you type the key as `/connect-key <key>`.
-- Chat fallback: type `/connect-key <key>`. The plugin's hook intercepts the text before the model, stores it and blocks the prompt: the key never reaches the model and is scrubbed from the local logs. A fingerprint is shown after saving (first characters, last 4, length) so you can check you typed it right. If the key was waiting for a `/connect` choice, the switch happens right away.
-- Popular providers come first, the rest are one search away: `/connect groq`, `/connect qwen`. Models are listed with free ones first (`[FREE]` = priced at zero in the catalogue), deprecated models and models without tool calling are hidden, and the last models you used are remembered.
-- A provider also counts as connected if its usual environment variable is set (for example `GROQ_API_KEY`), like in OpenCode.
-- `/connect gemini` is a shortcut. `/connect claude` returns to your own Claude account (no key needed). `/connect status` shows the current state, `/connect off` goes back, `/connect forget <provider>` (or `forget all`) deletes a saved key.
+## Usage (Simple for everyone)
+1. Type `/connect` inside Claude Code.
+2. A clean window opens in your terminal:
+   - Use **Arrow keys** to move up and down, **Type** to search any provider or model, and press **Enter** to select.
+   - **To use your own Claude account (/login):** Select **"Claude (your own account, no key needed)"** at the very top of the list. It switches back instantly with zero prompts or key warnings.
+   - **To use another LLM (Gemini, DeepSeek, OpenAI, etc.):** Select the provider. If it is your first time, a secure prompt appears asking for your API key. Type or paste your key there (it stays on your computer and never goes into the chat or chat history). Then select your model.
+3. Keep chatting in the same session!
 
-## How it works
-- The catalogue is downloaded from `https://models.dev/api.json` and cached for an hour in `~/.claude/connect/models.json`. If the download fails, the cached copy (or just the hand-tested list) is used.
-- Providers with an OpenAI-style API go through the local translator; providers needing special sign-in (GitHub Copilot, AWS Bedrock, Azure, Google Vertex) and ChatGPT/Codex-style subscription logins are not supported.
-- Claude Code reads `env` from `settings.json` live, so when the setting changes the conversation moves to the new provider in the same window.
-- Providers that speak Anthropic's format (DeepSeek, Anthropic, Kimi/GLM) are used directly.
-- **Gemini and OpenAI** do not speak Anthropic's format: a small translator in the package (`bridge/codetor-bridge.mjs`, zero dependencies) starts automatically and listens on `127.0.0.1` only.
-- `settings.json` never gets the real key when the translator is used, only a random local token. A backup is taken before the first change, and `/connect off` restores everything.
+### How to go back or switch
+- **Back to your Claude account:** Type `/connect` and pick **Claude** at the top, or run `/connect claude` (or `/connect off`).
+- **Check current model:** `/connect status`.
+- **Remove a saved key:** `/connect forget <provider>` (for example, `/connect forget Gemini`).
+- **List models/providers:** `/connect list`.
 
 ## What `127.0.0.1` is
 Providers that speak Anthropic's format (DeepSeek, Kimi, GLM, Anthropic) are called directly. For the others (Gemini, OpenAI, Groq…) a small translator runs on your own computer at `http://127.0.0.1:<port>`; nothing is installed and nothing listens on the network. If it ever stops, it is started again by your next message. Behind a corporate proxy (`HTTPS_PROXY`), provider calls go through the proxy and `NO_PROXY` is set so this local address does not.
