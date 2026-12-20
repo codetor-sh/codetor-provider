@@ -2,6 +2,7 @@
 // codetor-bridge: Anthropic /v1/messages  <->  OpenAI-compatible /chat/completions translator (zero dependencies, Node 18+).
 // Lets Claude Code work with OpenAI, Gemini (its OpenAI-compatible endpoint), OpenRouter, Groq and so on.
 // Listens on 127.0.0.1 only. The key is read only from the environment; it is never written to logs or responses.
+import { pfetch } from '../cli/net.mjs';
 import http from 'node:http';
 import crypto from 'node:crypto';
 
@@ -196,7 +197,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/health') return sendJson(res, 200, { ok: true });
     if (!authed(req)) return sendError(res, 401, 'wrong local token');
     if (req.method === 'GET' && url.pathname === '/v1/models') {
-      const r = await fetch(`${UP}/models`, { headers: upHeaders() });
+      const r = await pfetch(`${UP}/models`, { headers: upHeaders() });
       if (!r.ok) return sendError(res, r.status, await r.text());
       const j = await r.json();
       const list = (j.data || j.models || []).map((m) => String(m.id || m.name || '').replace(/^models\//, '')).filter(Boolean);
@@ -209,7 +210,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/v1/messages') {
       const body = await readBody(req);
       const oreq = buildRequest(body);
-      const up = await fetch(`${UP}/chat/completions`, { method: 'POST', headers: upHeaders(), body: JSON.stringify(oreq) });
+      const up = await pfetch(`${UP}/chat/completions`, { method: 'POST', headers: upHeaders(), body: JSON.stringify(oreq) });
       log('POST /v1/messages', oreq.model, 'stream=' + oreq.stream, '->', up.status);
       if (!up.ok) return sendError(res, up.status, await up.text());
       if (oreq.stream) return await streamResponse(up, res, oreq.model);

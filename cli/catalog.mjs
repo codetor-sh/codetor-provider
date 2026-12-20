@@ -2,6 +2,7 @@
 // (https://models.dev/api.json), cached on disk and refreshed at most hourly. Zero dependencies.
 import fs from 'node:fs';
 import path from 'node:path';
+import { pfetch } from './net.mjs';
 
 export const CATALOG_URL = 'https://models.dev/api.json';
 const ONE_HOUR = 3600 * 1000;
@@ -13,7 +14,7 @@ export async function refreshCatalog(file, { force = false } = {}) {
   if (process.env.CONNECT_NO_FETCH || process.env.CONNECT_CATALOG) return { ok: false, reason: 'fetch disabled' };
   try { const st = fs.statSync(file); if (!force && Date.now() - st.mtimeMs < ONE_HOUR) return { ok: true, cached: true }; } catch { /* no cache yet */ }
   try {
-    const r = await fetch(CATALOG_URL, { headers: { 'user-agent': 'connect-plugin' }, signal: AbortSignal.timeout(10000) });
+    const r = await pfetch(CATALOG_URL, { headers: { 'user-agent': 'connect-plugin' }, signal: AbortSignal.timeout(10000) });
     if (!r.ok) return { ok: false, reason: `HTTP ${r.status}` };
     const text = await r.text(); JSON.parse(text); // must parse before it replaces the cache
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -50,6 +51,7 @@ export function deriveProviders(cat, presets) {
   presets.forEach((x, i) => {
     const c = x.id ? byId.get(x.id) : null; if (x.id) byId.delete(x.id);
     const e = { ...(c || {}), ...x, keyEnv: c?.keyEnv || [], models: c?.models || null, freeCount: c?.freeCount || (/free/i.test(x.tier || '') ? 1 : 0) };
+    if (x.base_url && !x.bridge) delete e.bridge; // speaks Anthropic's format itself: no translator in between
     const pop = x.id ? POPULAR.indexOf(x.id) : -1; e._rank = pop >= 0 ? pop : x.id ? 60 + i : 50 + i;
     out.push(e);
   });

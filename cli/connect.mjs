@@ -10,13 +10,14 @@ import crypto from 'node:crypto';
 import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readCatalogSync, refreshCatalog, deriveProviders, modelList, defaultModel, matchScore } from './catalog.mjs';
+import { pfetch, hasProxy, localNoProxy } from './net.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const CFG_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const SETTINGS = path.join(CFG_DIR, 'settings.json');
 const DATA = process.env.CONNECT_DATA_DIR || path.join(CFG_DIR, 'connect');
-const F = { keys: path.join(DATA, 'keys.json'), state: path.join(DATA, 'state.json'), bridge: path.join(DATA, 'bridge.json'), log: path.join(DATA, 'bridge.log'), pending: path.join(DATA, 'pending.json'), recent: path.join(DATA, 'model.json'), scrub: path.join(DATA, 'scrub.json'), backup: path.join(CFG_DIR, 'settings.json.connect.bak') };
+const F = { keys: path.join(DATA, 'keys.json'), state: path.join(DATA, 'state.json'), bridge: path.join(DATA, 'bridge.json'), log: path.join(DATA, 'bridge.log'), pending: path.join(DATA, 'pending.json'), recent: path.join(DATA, 'model.json'), scrub: path.join(DATA, 'scrub.json'), blank: path.join(DATA, 'blank.json'), backup: path.join(CFG_DIR, 'settings.json.connect.bak') };
 const PRESETS = process.env.CONNECT_PRESETS || path.join(ROOT, 'providers.json');
 const CATALOG_FILE = process.env.CONNECT_CATALOG || path.join(DATA, 'models.json');
 const BRIDGE_JS = process.env.CONNECT_BRIDGE || path.join(ROOT, 'bridge', 'codetor-bridge.mjs');
@@ -52,36 +53,48 @@ const headers = (key, auth) => ({ 'content-type': 'application/json', 'anthropic
 const scrub = (s, ...secrets) => secrets.filter(Boolean).reduce((t, k) => t.split(k).join('***'), String(s));
 async function probe(url, key, model, auth) {
   try {
-    const r = await fetch(`${url.replace(/\/+$/, '')}/v1/messages`, { method: 'POST', headers: headers(key, auth), body: JSON.stringify({ model: model.replace(/\[.*$/, ''), max_tokens: 8, messages: [{ role: 'user', content: 'ping' }] }), signal: AbortSignal.timeout(40000) });
+    const r = await pfetch(`${url.replace(/\/+$/, '')}/v1/messages`, { method: 'POST', headers: headers(key, auth), body: JSON.stringify({ model: model.replace(/\[.*$/, ''), max_tokens: 8, messages: [{ role: 'user', content: 'ping' }] }), signal: AbortSignal.timeout(40000) });
     return { status: r.status, body: scrub((await r.text()).slice(0, 300), key) };
   } catch (e) { return { status: 0, body: scrub(e.message, key) }; }
 }
 async function listModels(url, key, auth) {
-  try { const r = await fetch(`${url.replace(/\/+$/, '')}/v1/models?limit=100`, { headers: headers(key, auth), signal: AbortSignal.timeout(20000) }); if (!r.ok) return []; return ((await r.json()).data || []).map((m) => m.id); } catch { return []; }
+  try { const r = await pfetch(`${url.replace(/\/+$/, '')}/v1/models?limit=100`, { headers: headers(key, auth), signal: AbortSignal.timeout(20000) }); if (!r.ok) return []; return ((await r.json()).data || []).map((m) => m.id); } catch { return []; }
 }
 async function listModelsUp(upstream, key) {
-  try { const r = await fetch(`${upstream.replace(/\/+$/, '')}/models`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20000) }); if (!r.ok) return []; const j = await r.json(); return (j.data || j.models || []).map((m) => String(m.id || m.name || '').replace(/^models\//, '')).filter(Boolean); } catch { return []; }
+  try { const r = await pfetch(`${upstream.replace(/\/+$/, '')}/models`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20000) }); if (!r.ok) return []; const j = await r.json(); return (j.data || j.models || []).map((m) => String(m.id || m.name || '').replace(/^models\//, '')).filter(Boolean); } catch { return []; }
 }
 const isFree = (m) => /(-|:)free$/i.test(m);
 
 // ---------- settings.json ----------
+// A running Claude Code window applies `env` changes live but never un-sets a variable that was REMOVED from the file:
+// it would keep calling the old (possibly stopped) address. So a value is cleared by writing '' and the empty entries
+// are deleted at the next launch (cleanBlanks).
+const val = (v) => (v === undefined || v === null || v === '' ? null : v);
+function blankKey(env, k) { env[k] = ''; const b = readJson(F.blank, []); if (!b.includes(k)) writeJson(F.blank, [...b, k]); }
+function cleanBlanks() {
+  if (readJson(F.state, null)) return; const b = readJson(F.blank, null); if (!b) return;
+  const cfg = readJson(SETTINGS, {}); let n = 0;
+  for (const k of b) if (cfg.env && cfg.env[k] === '') { delete cfg.env[k]; n++; }
+  if (n) { if (!Object.keys(cfg.env).length) delete cfg.env; writeJson(SETTINGS, cfg); }
+  try { fs.unlinkSync(F.blank); } catch { /* not present */ }
+}
 function applySettings({ name, url, key, auth, model, small, extra }) {
   const cfg = readJson(SETTINGS, {}); cfg.env = cfg.env || {};
   const st = readJson(F.state, {}); const prev = st.previous || {};
   const useKey = auth === 'api_key';
   const want = { ANTHROPIC_BASE_URL: url || null, ANTHROPIC_AUTH_TOKEN: useKey ? null : key, ANTHROPIC_API_KEY: useKey ? key : null, ANTHROPIC_MODEL: model || null, ANTHROPIC_SMALL_FAST_MODEL: small || null, ...(extra || {}) };
   // restore keys the previous provider wrote and the new one does not need (leave no leftovers)
-  for (const k of st.managed || []) if (!(k in want)) { if (prev[k] == null) delete cfg.env[k]; else cfg.env[k] = prev[k]; delete prev[k]; }
-  for (const [k, v] of Object.entries(want)) { if (!(k in prev)) prev[k] = cfg.env[k] === undefined ? null : cfg.env[k]; if (v === null || v === undefined) delete cfg.env[k]; else cfg.env[k] = String(v); }
+  for (const k of st.managed || []) if (!(k in want)) { if (prev[k] == null) blankKey(cfg.env, k); else cfg.env[k] = prev[k]; delete prev[k]; }
+  for (const [k, v] of Object.entries(want)) { if (!(k in prev)) prev[k] = val(cfg.env[k]) ?? (/^no_proxy$/i.test(k) ? val(process.env[k]) : null); if (val(v) === null) blankKey(cfg.env, k); else cfg.env[k] = String(v); }
   if (fs.existsSync(SETTINGS) && !fs.existsSync(F.backup)) fs.copyFileSync(SETTINGS, F.backup);
   writeJson(F.state, { previous: prev, managed: Object.keys(want), name });
   writeJson(SETTINGS, cfg);
 }
 function restoreSettings() {
-  const st = readJson(F.state, null); if (!st) return false;
-  const cfg = readJson(SETTINGS, {}); cfg.env = cfg.env || {};
-  for (const [k, v] of Object.entries(st.previous || {})) { if (v === null) delete cfg.env[k]; else cfg.env[k] = v; }
-  if (!Object.keys(cfg.env).length) delete cfg.env;
+  const st = readJson(F.state, null); const cfg = readJson(SETTINGS, {}); cfg.env = cfg.env || {};
+  // no provider recorded: still release windows that remember an old address (values the user set themselves are left alone)
+  if (!st) { for (const k of MANAGED_DEFAULT) if (val(cfg.env[k]) === null) blankKey(cfg.env, k); writeJson(SETTINGS, cfg); return false; }
+  for (const [k, v] of Object.entries(st.previous || {})) { if (val(v) === null) blankKey(cfg.env, k); else cfg.env[k] = v; }
   writeJson(SETTINGS, cfg); try { fs.unlinkSync(F.state); } catch { /* not present */ }
   return true;
 }
@@ -94,6 +107,16 @@ async function bridgeStop() {
   const b = readJson(F.bridge, null);
   if (b && pidAlive(b.pid) && await health(b.port)) { try { process.kill(b.pid); } catch { /* already gone */ } await sleep(300); }
   try { fs.unlinkSync(F.bridge); } catch { /* not present */ }
+}
+// Open windows need a few seconds to pick up new settings, so the old bridge is stopped a little later, by a detached helper.
+function retireBridge(b) {
+  if (!b || !pidAlive(b.pid)) return;
+  spawn(process.execPath, [fileURLToPath(import.meta.url), 'reap', String(b.pid), String(b.port)], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+}
+async function cmdReap(pid, port) {
+  await sleep(Number(process.env.CONNECT_REAP_MS || 20000));
+  const cur = readJson(F.bridge, null); if (cur && cur.pid === pid) return; // in use again
+  if (pidAlive(pid) && await health(port)) { try { process.kill(pid); } catch { /* already gone */ } }
 }
 async function bridgeStart({ name, upstream, port, model, key, token, fixedPort = false }) {
   if (!fs.existsSync(BRIDGE_JS)) die('Bridge file not found (codetor-bridge.mjs).');
@@ -170,6 +193,8 @@ async function cmdScrub(delaySec) { if (delaySec) { await sleep(Number(delaySec)
 function scrubSoon() { try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'scrub', '4'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } }
 async function cmdHookKey() { // stdin: Claude Code hook JSON ({prompt: "..."}). Unrelated prompts are left alone.
   let raw = ''; for await (const c of process.stdin) raw += c;
+  // self-healing: a bridge that died is started again before this message goes out
+  if (readJson(F.bridge, null) && !(await bridgeAlive())) spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'ensure'], { stdio: 'ignore', timeout: 15000, windowsHide: true });
   let prompt = ''; try { prompt = String(JSON.parse(raw).prompt || ''); } catch { return; }
   let m = prompt.trim().match(/^\/(?:connect:)?connect-key(?:\s+([\s\S]*))?$/);
   // like OpenCode's key prompt: right after /connect asked for a key, the next message that is nothing but a key-like token IS the key
@@ -274,19 +299,34 @@ async function cmdUse(args) {
   const key = keyOf(p, name); if (!key) die(`NO_KEY: no key for ${name}. The user must enter it: run pending "${name}", then the user types /connect-key <key>`);
   if (bridge && !model) die(`A model name is required: use "${name}" <model>`);
   let useKey = key, baseUrl = url, useAuth = auth;
-  await bridgeStop();
+  if (baseUrl && !bridge && !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost))/.test(baseUrl)) die('The URL must start with https://.');
+  // the working setup stays untouched until the new one has passed its check
+  const old = readJson(F.bridge, null);
   if (bridge) { const st = await bridgeStart({ name, ...bridge, model, key }); useKey = st.token; bridge.port = st.port; baseUrl = `http://127.0.0.1:${bridge.port}`; useAuth = 'bearer'; }
-  if (baseUrl && !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost))/.test(baseUrl)) { await bridgeStop(); die('The URL must start with https://.'); }
   const r = await probe(baseUrl || 'https://api.anthropic.com', useKey, model || 'claude-sonnet-4-5', useAuth);
-  if (r.status !== 200) { await bridgeStop(); die(`Check failed: HTTP ${r.status} ${r.body}\nNothing was written.`); }
+  if (r.status !== 200) {
+    if (bridge) { await bridgeStop(); if (old) writeJson(F.bridge, old); }
+    die(`Check failed: HTTP ${r.status} ${r.body}\nNothing was written.`);
+  }
+  if (!bridge) try { fs.unlinkSync(F.bridge); } catch { /* not present */ }
+  // a provider's role map (opus/sonnet/haiku/subagent) follows the model the user picked
+  if (p?.model && model !== p.model) for (const k of Object.keys(extra)) if (/_MODEL$/.test(k)) extra[k] = model;
+  // behind a proxy Claude Code would send even 127.0.0.1 through it: exempt this computer
+  if (hasProxy() && /^http:\/\/(127\.0\.0\.1|localhost)/.test(baseUrl)) { extra.NO_PROXY = localNoProxy(); extra.no_proxy = extra.NO_PROXY; }
   applySettings({ name, url: baseUrl, key: useKey, auth: useAuth, model, small: p?.small_model, extra });
+  retireBridge(old);
   if (model) recordRecent(name, model);
   console.log(`OK: ${name}${model ? ` (model: ${model})` : ''} — check passed. The conversation can continue in the same window.`);
   if (bridge) console.log(`Bridge running (127.0.0.1:${bridge.port} → ${host(bridge.upstream)}). If it stops: ensure`);
   console.log('To go back: off');
 }
 
-async function cmdOff() { await bridgeStop(); console.log(restoreSettings() ? 'Restored: Claude Code works with Anthropic again.' : 'Already in default mode.'); }
+async function cmdOff() {
+  const old = readJson(F.bridge, null); const had = restoreSettings();
+  try { fs.unlinkSync(F.bridge); } catch { /* not present */ }
+  retireBridge(old);
+  console.log(had ? 'Restored: Claude Code works with Anthropic again.' : 'Already in default mode.');
+}
 
 async function cmdStatus() {
   const st = readJson(F.state, null); const e = readJson(SETTINGS, {}).env || {};
@@ -320,15 +360,21 @@ function setupOne(name, quiet) {
   fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.writeFileSync(dest, body);
   if (!quiet) console.log(`Written: ${dest} (bare /connect)`);
 }
-async function cmdStartup() { try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } await cmdEnsure().catch(() => {}); }
+async function cmdStartup() { try { cleanBlanks(); } catch { /* silent */ } try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } await cmdEnsure().catch(() => {}); }
 
 // Machine-readable data for the in-terminal /connect dialog (the mod in mod/connect-ui.tsx).
 async function cmdJson(what, q) {
-  await ensureCatalog();
+  // The dialog must open at once: use the saved catalogue however old it is and refresh it in the background.
+  let partial = false;
+  if (!process.env.CONNECT_NO_FETCH && !process.env.CONNECT_CATALOG) {
+    let age = Infinity; try { age = Date.now() - fs.statSync(CATALOG_FILE).mtimeMs; } catch { /* no cache yet */ }
+    partial = age === Infinity;
+    if (!partial && age > 3600e3) spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  }
   if (what === 'providers') {
     const keys = readJson(F.keys, {}); const st = readJson(F.state, {});
     const out = providers().map((x, i) => ({ n: i + 1, name: x.name, id: x.id || '', popular: x._rank < 100, hasKey: !!(keys[x.name] || envKey(x)), free: !!(x.freeCount || /free/i.test(x.tier || '')), tested: /^works/.test(x.status || ''), active: st.name === x.name }));
-    return console.log(JSON.stringify({ active: st.name || '', model: st.model || '', providers: out }));
+    return console.log(JSON.stringify({ active: st.name || '', partial, providers: out }));
   }
   if (what === 'models') {
     const p = findPreset(q); if (!p) die('No such provider.');
@@ -359,6 +405,8 @@ try {
     case 'hook-key': await cmdHookKey(); break;
     case 'scrub': await cmdScrub(rest[0]); break;
     case 'status': await cmdStatus(); break;
+    case 'settle': await sleep(3500); break; // how long an open window needs to pick up new settings
+    case 'reap': await cmdReap(Number(rest[0]), Number(rest[1])); break;
     case 'ensure': await cmdEnsure(); break;
     case 'startup': await cmdStartup(); break;
     case 'setup-command': cmdSetupCommand(false); break;

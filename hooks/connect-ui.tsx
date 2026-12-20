@@ -23,9 +23,15 @@ const score = (text: string, q: string) => {
 }
 const kTokens = (n: number) => (n >= 1000000 ? `${Math.round(n / 100000) / 10}M` : n ? `${Math.round(n / 1000)}K` : '')
 
+const NO_NODE = 'connect needs Node.js 18 or newer. Install it, then restart Claude Code.  Windows: winget install OpenJS.NodeJS.LTS  ·  macOS: brew install node  ·  Linux: sudo apt install nodejs  ·  or nodejs.org'
+
 async function cli($: any, args: string[], stdin?: string) {
-  const r = await $.process.run(['node', `${$.plugin.root}/cli/connect.mjs`, ...args], { timeoutMs: 120000, ...(stdin === undefined ? {} : { stdin }) })
-  return { ok: r.exitCode === 0, out: String(r.stdout + (r.stderr ? `\n${r.stderr}` : '')).trim() }
+  for (const runtime of ['node', 'bun']) {
+    let r
+    try { r = await $.process.run([runtime, `${$.plugin.root}/cli/connect.mjs`, ...args], { timeoutMs: 120000, ...(stdin === undefined ? {} : { stdin }) }) } catch (err) { if (/ENOENT|not found|no such file/i.test(String(err))) continue; return { ok: false, out: String(err) } }
+    return { ok: r.exitCode === 0, out: String(r.stdout + (r.stderr ? `\n${r.stderr}` : '')).trim() }
+  }
+  return { ok: false, out: NO_NODE }
 }
 function set($: any, patch: Partial<DialogState>) { return update($, dialog, s => ({ ...s, ...patch })) }
 // A new screen drops the element that held the keys: take the keyboard back and put it on the screen's field.
@@ -36,13 +42,21 @@ async function show($: any, patch: Partial<DialogState>, field: string) {
 }
 async function finish($: any, text: string) {
   await $.ui.close({ id: PANE })
-  $.ui.log(`connect: ${text.split('\n').filter(Boolean).slice(0, 4).join('  ')}`)
+  $.ui.log(text)
   await set($, EMPTY)
 }
 
+// One plain sentence for the usual refusals; anything else shows the provider's own first line.
+function explain(out: string) {
+  if (/HTTP 402|credit|balance|billing|insufficient/i.test(out)) return 'This API account has no credit. Add funds at the provider, or pick another one.'
+  if (/HTTP 429|quota|rate.?limit/i.test(out)) return 'The provider says its limit is reached. Try later or pick another model.'
+  if (/HTTP 404|model.{0,20}(not found|not exist)|not supported/i.test(out)) return 'This model is not available with your key. Pick another one.'
+  if (/HTTP 0/.test(out)) return 'The provider could not be reached. Check the internet connection.'
+  return out.split('\n')[0].slice(0, 160)
+}
 async function openDialog($: any, preselect?: string) {
   const r = await cli($, ['json', 'providers'])
-  if (!r.ok) return { text: `could not read the provider list.\n${r.out}`, isTextDisplayOnly: true as const }
+  if (!r.ok) return { text: r.out, isTextDisplayOnly: true as const }
   const j = JSON.parse(r.out)
   await set($, { ...EMPTY, providers: j.providers, active: j.active })
   const opened = await $.ui.open({ id: PANE, title: 'Connect a provider', focus: true, closeOnEscape: true, holdToasts: true, rows: LIST_ROWS + 9 })
@@ -51,6 +65,13 @@ async function openDialog($: any, preselect?: string) {
     const p = (j.providers as Provider[]).find(x => score(x.name, preselect) >= 2 || x.id === preselect)
     if (p) await choose($, p)
   }
+  // very first run: the tested providers are shown at once, the full catalogue joins when it has been downloaded
+  if (j.partial) void (async () => {
+    await cli($, ['refresh'])
+    const full = await cli($, ['json', 'providers'])
+    const s = await read($, dialog)
+    if (full.ok && s.providers.length) await set($, { providers: JSON.parse(full.out).providers })
+  })()
   return { text: 'Choose a provider in the dialog (Esc closes it).', isTextDisplayOnly: true as const }
 }
 
@@ -80,20 +101,29 @@ async function connect($: any, name: string, model: string) {
   const r = await cli($, ['use', name, ...(model ? [model] : [])])
   if (!r.ok) {
     // a rejected key is not kept: forget it and ask again
-    if (/HTTP 40[13]|invalid|unauthor|api key/i.test(r.out)) {
+    if (/HTTP 401|api.?key not valid|API_KEY_INVALID|(invalid|incorrect).{0,12}api.?key/i.test(r.out)) {
       await cli($, ['forget', name])
       return show($, { screen: 'key', provider: name, note: 'The key was rejected. Paste a valid key.' }, 'apikey')
     }
-    return show($, { screen: 'models', note: r.out.split('\n')[0].slice(0, 160) }, 'msearch')
+    return show($, { screen: 'models', note: explain(r.out) }, 'msearch')
   }
-  return finish($, r.out)
+  await set($, { note: 'Switching…' })
+  await cli($, ['settle'])
+  return finish($, `Now using ${name}${model ? ` · ${model}` : ''}. Back to your own Claude: /connect off`)
+}
+
+async function ownClaude($: any) {
+  await set($, { screen: 'busy', provider: '', note: 'Switching to your own Claude account…' })
+  const r = await cli($, ['off'])
+  if (r.ok) await cli($, ['settle'])
+  return finish($, r.ok ? 'Now using your own Claude account (/login).' : r.out)
 }
 
 async function handle($: any, e: any, next: any) {
   const args = String(e.args || '').trim()
   if (/^(off|claude|status)$/i.test(args)) {
     const r = await cli($, args.toLowerCase() === 'status' ? ['status'] : ['off'])
-    return { text: r.out, isTextDisplayOnly: true as const }
+    return { text: r.ok && args.toLowerCase() !== 'status' ? 'Now using your own Claude account (/login).' : r.out, isTextDisplayOnly: true as const }
   }
   if (args && /\s/.test(args)) return next(e) // "forget x", "<provider> <model>" and other forms keep the text flow
   return openDialog($, args || undefined)
@@ -177,7 +207,7 @@ export const register: Register = on => {
         {head('Connect a provider')}
         <Input key="search" placeholder="Search" autoFocus onInput={(v: string) => set($, { query: v })} onSubmit={() => { const first = popular[0] || other[0]; if (first) choose($, first) }} />
         {note}
-        {showClaude && <Button key="p:claude" plain onPress={async () => finish($, (await cli($, ['off'])).out)}>Claude <Text dimColor>your own account (/login), no key</Text>{s.active ? '' : <Text color="success"> ● active</Text>}</Button>}
+        {showClaude && <Button key="p:claude" plain onPress={() => ownClaude($)}>Claude <Text dimColor>your own account (/login), no key</Text>{s.active ? '' : <Text color="success"> ● active</Text>}</Button>}
         {popular.length > 0 && <Text dimColor>Popular</Text>}
         {popular.map(row)}
         {other.length > 0 && room > 0 && <Text dimColor>Other ({other.length})</Text>}

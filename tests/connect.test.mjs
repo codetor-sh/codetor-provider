@@ -79,11 +79,13 @@ try {
   let e = settings().env; assert.equal(e.ANTHROPIC_BASE_URL, `http://127.0.0.1:${MOCK_PORT}`); assert.equal(e.ANTHROPIC_AUTH_TOKEN, KEY); assert.equal(e.ANTHROPIC_MODEL, 'beta-free'); assert.equal(e.EXTRA_ONE, 'e1'); assert.equal(e.CLAUDE_CODE_DISABLE_ADVISOR_TOOL, '1'); assert.equal(e.FOO, '1'); assert.equal(settings().theme, 'dark');
   assert.ok(fs.existsSync(path.join(CFG, 'settings.json.connect.bak'))); ok('use: settings written, existing settings kept, backup taken');
 
-  r = await run(['use', 'mockanthropic']); e = settings().env; assert.equal(e.ANTHROPIC_API_KEY, KEY); assert.equal(e.ANTHROPIC_AUTH_TOKEN, undefined); assert.equal(e.EXTRA_ONE, undefined); assert.equal(e.CLAUDE_CODE_DISABLE_ADVISOR_TOOL, undefined); assert.equal(e.FOO, '1'); ok('switching provider removes the previous one\'s leftovers (EXTRA_ONE, AUTH_TOKEN), api_key mode');
+  r = await run(['use', 'mockanthropic']); e = settings().env; assert.equal(e.ANTHROPIC_API_KEY, KEY); assert.equal(e.ANTHROPIC_AUTH_TOKEN, ''); assert.equal(e.EXTRA_ONE, ''); assert.equal(e.CLAUDE_CODE_DISABLE_ADVISOR_TOOL, ''); assert.equal(e.FOO, '1'); ok('switching provider removes the previous one\'s leftovers (EXTRA_ONE, AUTH_TOKEN), api_key mode');
 
   r = await run(['status']); assert.match(r.stdout, /Active: MockAnthropic/); assert.ok(!r.stdout.includes(KEY)); ok('status does not show the key');
 
-  r = await run(['off']); e = settings().env; assert.match(r.stdout, /Restored/); assert.equal(e.ANTHROPIC_MODEL, 'old-model'); assert.equal(e.FOO, '1'); assert.equal(e.ANTHROPIC_API_KEY, undefined); assert.equal(e.ANTHROPIC_BASE_URL, undefined); ok('off: original settings (old-model) restored');
+  r = await run(['off']); e = settings().env; assert.match(r.stdout, /Restored/); assert.equal(e.ANTHROPIC_MODEL, 'old-model'); assert.equal(e.FOO, '1'); assert.equal(e.ANTHROPIC_API_KEY, ''); assert.equal(e.ANTHROPIC_BASE_URL, ''); ok('off: original settings (old-model) restored; cleared values are written empty so open windows let go of them');
+  await run(['startup']); e = settings().env; assert.ok(!('ANTHROPIC_BASE_URL' in e) && !('ANTHROPIC_API_KEY' in e) && !('EXTRA_ONE' in e)); assert.equal(e.FOO, '1'); assert.equal(e.ANTHROPIC_MODEL, 'old-model');
+  await run(['off']); e = settings().env; assert.equal(e.ANTHROPIC_BASE_URL, ''); assert.equal(e.ANTHROPIC_MODEL, 'old-model'); ok('next launch removes the empty entries; off without a provider still releases open windows');
 
   fs.writeFileSync(dataFile('keys.json'), JSON.stringify({ ...JSON.parse(fs.readFileSync(dataFile('keys.json'), 'utf8')), MockBearer: 'WRONG' }));
   const before = fs.readFileSync(SETTINGS, 'utf8'); r = await run(['use', 'mockbearer']); assert.equal(r.status, 1); assert.match(r.stderr, /Nothing was written/); assert.equal(fs.readFileSync(SETTINGS, 'utf8'), before); ok('wrong key: check fails, settings unchanged');
@@ -109,6 +111,13 @@ try {
   { r = await run(['json', 'providers']); assert.equal(r.status, 0, r.stderr); const j = JSON.parse(r.stdout); assert.ok(j.providers.some((x) => x.name === 'Mock Cat' && x.free !== undefined && 'hasKey' in x));
     r = await run(['json', 'models', 'mockcat']); const m = JSON.parse(r.stdout); assert.equal(m.provider, 'Mock Cat'); assert.ok(m.rows.length > 0 && 'free' in m.rows[0]); assert.ok(!r.stdout.includes(KEY));
     ok('json providers / json models for the dialog (no key in the output)'); }
+  { const { deriveProviders } = await import('../cli/catalog.mjs'); const l = deriveProviders({ deepseek: { name: 'DeepSeek', api: 'https://api.deepseek.com', models: {} } }, [{ id: 'deepseek', name: 'DeepSeek', base_url: 'https://api.deepseek.com/anthropic' }]); assert.ok(!l[0].bridge); ok('a provider with its own Anthropic endpoint gets no bridge'); }
+  // proxy: provider calls go through it, this computer never does
+  { const seen = []; const px = http.createServer((q, s) => { seen.push(q.url); s.end(JSON.stringify({ via: 'proxy', b: q.headers['proxy-authorization'] || '' })); }); await new Promise((ok2) => px.listen(0, '127.0.0.1', ok2));
+    const P = `http://u:p@127.0.0.1:${px.address().port}`; process.env.HTTP_PROXY = P; const { pfetch, proxyFor, localNoProxy } = await import('../cli/net.mjs');
+    const j = await (await pfetch('http://provider.example/v1/x', { method: 'POST', body: '{}' })).json(); assert.equal(j.via, 'proxy'); assert.match(j.b, /^Basic /); assert.deepEqual(seen, ['http://provider.example/v1/x']); assert.equal(proxyFor('http://127.0.0.1:1/'), null);
+    process.env.NO_PROXY = 'corp.local'; assert.equal(proxyFor('http://a.corp.local/'), null); assert.equal(localNoProxy(), 'corp.local,127.0.0.1,localhost'); delete process.env.NO_PROXY; delete process.env.HTTP_PROXY; px.close();
+    r = await run(['use', 'mockbearer'], '', { HTTP_PROXY: 'http://127.0.0.1:9' }); assert.equal(r.status, 0, r.stderr); assert.match(settings().env.NO_PROXY, /127\.0\.0\.1/); await run(['off']); assert.equal(settings().env.NO_PROXY, ''); ok('proxy: used for providers, never for this computer; NO_PROXY is set for Claude Code'); }
   // the shipped providers.json must be valid and complete
   const shipped = JSON.parse(fs.readFileSync(path.join(path.dirname(CLI), '..', 'providers.json'), 'utf8')).providers;
   assert.ok(shipped.length >= 11 && shipped.some((x) => /free/i.test(x.tier)) && shipped.every((x) => x.name && x.status && (x.base_url || x.bridge || x.auth === 'api_key'))); ok('providers.json is valid JSON with complete entries');
@@ -145,9 +154,12 @@ try {
   r = await run(['use', 'mockbridged']); assert.equal(r.status, 0, r.stderr + r.stdout); assert.match(r.stdout, /Bridge running/); assert.ok(await bridgeUp());
   e = settings().env; assert.equal(e.ANTHROPIC_BASE_URL, `http://127.0.0.1:${BR_PORT}`); assert.notEqual(e.ANTHROPIC_AUTH_TOKEN, KEY); assert.ok(!fs.readFileSync(SETTINGS, 'utf8').includes(KEY)); ok('bridge: starts, no real key in settings');
   r = await run(['status']); assert.match(r.stdout, /bridge: running/);
+  { const before = fs.readFileSync(SETTINGS, 'utf8'); const keep = fs.readFileSync(dataFile('keys.json'), 'utf8'); const k2 = JSON.parse(keep); k2.MockBearer = 'WRONG'; fs.writeFileSync(dataFile('keys.json'), JSON.stringify(k2));
+    r = await run(['use', 'mockbearer']); assert.equal(r.status, 1); assert.ok(await bridgeUp()); assert.equal(fs.readFileSync(SETTINGS, 'utf8'), before); fs.writeFileSync(dataFile('keys.json'), keep); ok('a failed switch leaves the working bridge and settings alone'); }
+  process.kill(JSON.parse(fs.readFileSync(dataFile('bridge.json'), 'utf8')).pid); await new Promise((r2) => setTimeout(r2, 600)); assert.ok(!(await bridgeUp())); r = await hook('hello'); assert.equal(r.stdout.trim(), ''); assert.ok(await bridgeUp()); ok('a dead bridge is restarted by the next message');
   process.kill(JSON.parse(fs.readFileSync(dataFile('bridge.json'), 'utf8')).pid); await new Promise((r2) => setTimeout(r2, 600));
   assert.match((await run(['status'])).stdout, /STOPPED/); r = await run(['ensure']); assert.match(r.stdout, /restored/); assert.ok(await bridgeUp()); ok('when the bridge stops, status says so and ensure restores it');
-  await run(['off']); await new Promise((r2) => setTimeout(r2, 600)); assert.ok(!(await bridgeUp())); assert.ok(!fs.existsSync(dataFile('bridge.json'))); ok('off stops the bridge');
+  await run(['off'], '', { CONNECT_REAP_MS: '1200' }); assert.ok(await bridgeUp(), 'still up for open windows'); await new Promise((r2) => setTimeout(r2, 2500)); assert.ok(!(await bridgeUp())); assert.ok(!fs.existsSync(dataFile('bridge.json'))); ok('off stops the bridge a little later, after open windows have switched');
 
   console.log(`OK: ${n} check groups passed`);
 } catch (err) { console.error('ERROR:', err.message); process.exitCode = 1; }
