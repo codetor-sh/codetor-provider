@@ -132,7 +132,14 @@ export const register: Register = on => {
   on('command.run', { command: 'connect' }, handle)
   on('command.run', { command: 'connect:connect' }, handle)
 
-  on('ui.close', { requestId: PANE }, async ($, e, next) => {
+  on('ui.close', async ($, e, next) => {
+    if (e.id !== PANE) return next(e)
+    // Esc on the key or model screen goes one step back, to the provider list; Esc on the list closes
+    const s = await read($, dialog)
+    if (e.origin?.kind === 'person' && (s.screen === 'key' || s.screen === 'models')) {
+      await show($, { screen: 'providers', query: '', note: '' }, 'search')
+      return { deny: 'back to the provider list' }
+    }
     await set($, EMPTY)
     return next(e)
   })
@@ -143,7 +150,7 @@ export const register: Register = on => {
     const head = (title: string) => (
       <Box justifyContent="space-between">
         <Text bold>{title}</Text>
-        <Text dimColor>esc</Text>
+        <Text dimColor>{s.screen === 'providers' ? 'esc close' : 'esc back'}</Text>
       </Box>
     )
     const note = s.note ? <Text color="warning">{s.note}</Text> : <Text> </Text>
@@ -182,7 +189,7 @@ export const register: Register = on => {
               <Text dimColor>{m.id !== m.name ? `  ${m.id}` : ''}{m.ctx ? `  · ${kTokens(m.ctx)}` : ''}{m.id === s.def ? '  · recommended' : ''}</Text>
             </Button>
           ))}
-          <Text dimColor>↑↓ move · enter select · esc close</Text>
+          <Text dimColor>↑↓ move · enter select · esc back</Text>
         </Box>
       )
     }
