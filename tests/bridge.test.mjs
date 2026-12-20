@@ -29,6 +29,7 @@ const upstream = http.createServer((req, res) => {
       w({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '"ls"}' } }] } }] });
       w({ choices: [{ delta: {}, finish_reason: 'stop' }] });
     }
+    if (mode === 'stream-sig-b64') { w({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_h', extra_content: { google: { thought_signature: 'ab+/cd==' } }, function: { name: 'Bash', arguments: '{"cmd":"ls"}' } }] } }] }); w({ choices: [{ delta: {}, finish_reason: 'stop' }] }); }
     if (mode === 'stream-sig') { w({ choices: [{ delta: { tool_calls: [{ index: 0, id: 'call_g', extra_content: { google: { thought_signature: 'SIG123' } }, function: { name: 'Bash', arguments: '{"cmd":"ls"}' } }] } }] }); w({ choices: [{ delta: {}, finish_reason: 'stop' }] }); }
     res.write('data: [DONE]\n\n'); res.end();
   });
@@ -87,11 +88,21 @@ try {
   // 5b) Gemini thought_signature: attached to the id and returned as extra_content on the next request
   mode = 'stream-sig';
   ev = await sse(await call({ model: 'x', max_tokens: 10, stream: true, messages: [{ role: 'user', content: 'a' }], tools: [{ name: 'Bash', input_schema: { type: 'object' } }] }));
-  const sigId = ev.find((e) => e.event === 'content_block_start').data.content_block.id; assert.equal(sigId, 'call_g__tsig__SIG123');
+  const sigId = ev.find((e) => e.event === 'content_block_start').data.content_block.id; assert.equal(sigId, 'call_g__tsig__v2_U0lHMTIz'); // base64url of the signature: only [A-Za-z0-9_-]
   mode = 'text';
   await call({ model: 'x', max_tokens: 10, messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: [{ type: 'tool_use', id: sigId, name: 'Bash', input: { cmd: 'ls' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: sigId, content: 'ok' }] }] });
   assert.equal(last.body.messages[1].tool_calls[0].id, 'call_g'); assert.equal(last.body.messages[1].tool_calls[0].extra_content.google.thought_signature, 'SIG123'); assert.equal(last.body.messages[2].tool_call_id, 'call_g');
   ok('Gemini thought_signature: attached to the id, sent back as extra_content, tool_call_id stays clean');
+
+  // 5c) a signature with + / = characters must still give an id Anthropic accepts (^[a-zA-Z0-9_-]+$)
+  mode = 'stream-sig-b64';
+  ev = await sse(await call({ model: 'x', max_tokens: 10, stream: true, messages: [{ role: 'user', content: 'a' }], tools: [{ name: 'Bash', input_schema: { type: 'object' } }] }));
+  const sigId2 = ev.find((e) => e.event === 'content_block_start').data.content_block.id;
+  assert.match(sigId2, /^[a-zA-Z0-9_-]+$/); assert.ok(!sigId2.includes('+') && !sigId2.includes('/') && !sigId2.includes('='));
+  mode = 'text';
+  await call({ model: 'x', max_tokens: 10, messages: [{ role: 'user', content: 'a' }, { role: 'assistant', content: [{ type: 'tool_use', id: sigId2, name: 'Bash', input: { cmd: 'ls' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: sigId2, content: 'ok' }] }] });
+  assert.equal(last.body.messages[1].tool_calls[0].id, 'call_h'); assert.equal(last.body.messages[1].tool_calls[0].extra_content.google.thought_signature, 'ab+/cd=='); assert.equal(last.body.messages[2].tool_call_id, 'call_h');
+  ok('a signature with + / = is stored URL-safe, the id passes the Anthropic pattern and still round-trips');
 
   // 6) authentication and errors; no key leaks
   assert.equal((await call({ model: 'x', messages: [] }, 'wrong')).status, 401); mode = 'error';

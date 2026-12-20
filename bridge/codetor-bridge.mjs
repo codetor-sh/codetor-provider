@@ -26,9 +26,16 @@ const scrub = (s) => String(s ?? '').split(KEY).join('***').split(TOKEN).join('*
 
 // Gemini (OpenAI-compatible endpoint) returns a "thought_signature" on a tool call and requires it back on the next request.
 // Anthropic format has no place for it, so the signature is attached to the tool-call id and split off again on the way back.
+// The signature is base64 and carries + / = characters, which Anthropic and Gemini reject in a tool id (^[a-zA-Z0-9_-]+$):
+// it is stored URL-safe as '__tsig__v2_' + base64url(utf8(sig)). Ids from older versions (raw signature) are still read.
 const SIG = '__tsig__';
-const withSig = (id, tc) => { const sig = tc?.extra_content?.google?.thought_signature; return sig ? id + SIG + sig : id; };
-const splitSig = (id) => { const i = String(id || '').indexOf(SIG); return i < 0 ? { id, sig: null } : { id: id.slice(0, i), sig: id.slice(i + SIG.length) }; };
+const V2 = 'v2_';
+const withSig = (id, tc) => { const sig = tc?.extra_content?.google?.thought_signature; return sig ? id + SIG + V2 + Buffer.from(String(sig), 'utf8').toString('base64url') : id; };
+const splitSig = (id) => {
+  const s = String(id || ''); const i = s.indexOf(SIG); if (i < 0) return { id: s, sig: null };
+  const rest = s.slice(i + SIG.length);
+  return { id: s.slice(0, i), sig: rest.startsWith(V2) ? Buffer.from(rest.slice(V2.length), 'base64url').toString('utf8') : rest };
+};
 
 // ---------- Anthropic -> OpenAI ----------
 function textOf(c) {
