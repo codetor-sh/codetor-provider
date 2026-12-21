@@ -541,10 +541,12 @@ const UPDATE_URL = process.env.CONNECT_UPDATE_URL || 'https://raw.githubusercont
 const UPDATE_CMD = 'claude plugin marketplace update codetor && claude plugin update connect@codetor';
 const localVersion = () => readJson(path.join(ROOT, '.claude-plugin', 'plugin.json'), {}).version || '';
 const isNewer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+const updateCheckDue = (u = readJson(F.update, {})) => Date.now() - Math.max(u.ts || 0, u.tried || 0) > 3600e3;
 async function checkUpdate(force = false) {
   if (process.env.CONNECT_NO_FETCH && !process.env.CONNECT_UPDATE_URL) return;
-  const u = readJson(F.update, {}); if (!force && Date.now() - (u.ts || 0) < 6 * 3600e3) return;
-  try { const r = await pfetch(UPDATE_URL, { headers: { 'user-agent': 'connect-plugin' }, signal: AbortSignal.timeout(8000) }); if (!r.ok) return; const v = String((await r.json()).version || ''); if (/^\d+\.\d+\.\d+$/.test(v)) writeJson(F.update, { ...u, ts: Date.now(), latest: v }); } catch { /* offline: next time */ }
+  const u = readJson(F.update, {}); if (!force && !updateCheckDue(u)) return;
+  writeJson(F.update, { ...u, tried: Date.now() }); // several windows, or no internet: still one attempt per hour
+  try { const r = await pfetch(UPDATE_URL, { headers: { 'user-agent': 'connect-plugin' }, signal: AbortSignal.timeout(8000) }); if (!r.ok) return; const v = String((await r.json()).version || ''); if (/^\d+\.\d+\.\d+$/.test(v)) writeJson(F.update, { ...readJson(F.update, {}), ts: Date.now(), latest: v }); } catch { /* offline: next time */ }
 }
 const updateAvailable = () => { const l = readJson(F.update, {}).latest; const v = localVersion(); return l && v && isNewer(l, v) ? l : ''; };
 function updateNoteOnce() { const l = updateAvailable(); if (!l) return ''; const u = readJson(F.update, {}); if (u.told === l) return ''; writeJson(F.update, { ...u, told: l }); return `connect ${l} is available (you have ${localVersion()}). Update: type /connect update, or run in a terminal: ${UPDATE_CMD}  Then restart Claude Code.`; }
@@ -578,7 +580,8 @@ async function cmdJson(what, q) {
     partial = age === Infinity;
     if (!partial && age > 3600e3) spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   }
-  if (what === 'now') { // what the band above the prompt shows
+  if (what === 'now') { // what the band above the prompt shows; asked with every message, so a window left open also learns of a new version
+    if (updateCheckDue() && (!process.env.CONNECT_NO_FETCH || process.env.CONNECT_UPDATE_URL)) spawn(process.execPath, [fileURLToPath(import.meta.url), 'version-check'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
     const st = readJson(F.state, {}); const rt = readJson(F.route, null);
     return console.log(JSON.stringify({ name: st.name || '', model: rt?.model || '', own: !st.name || rt?.kind === 'login', paid: rt?.upstream === 'https://api.anthropic.com' && rt?.kind === 'anthropic', stray: strayKey(), plan: rt?.oauth || '', spent: rt?.price && rt.kind !== 'login' ? usage.money(usage.spentToday(F.usage, rt.name)) : '', update: updateAvailable() }));
   }
@@ -625,6 +628,7 @@ try {
     case 'clean-blanks': await sleep(SETTLE_MS); cleanBlanks(); break;
     case 'login': await cmdLogin(rest[0]); break;
     case 'usage': cmdUsage(); break;
+    case 'version-check': await checkUpdate(); break;
     case 'fav': cmdFav(); break;
     case 'next': await cmdNext(); break;
     case 'cleanup': await cmdCleanup(); break;

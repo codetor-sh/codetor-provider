@@ -122,7 +122,7 @@ Run these in a terminal (not inside Claude Code). Restart Claude Code after each
 | **Turn off for a while** | `claude plugin disable connect@codetor` (back on: `claude plugin enable connect@codetor`) |
 | **Remove** | `claude plugin uninstall connect@codetor && claude plugin marketplace remove codetor` |
 
-**Updates:** when a new version is out, a yellow note appears above the prompt and once at start-up. Type `/connect update` inside Claude Code (or run the Update command above), then restart.
+**Updates:** the plugin looks for a new version once an hour. When there is one, a yellow note appears above the prompt and once at start-up. Type `/connect update` inside Claude Code (or run the Update command above), then restart.
 
 **Removing it:** the easiest way is to type `/connect uninstall` inside Claude Code: it puts Claude Code back to its plain setup, then removes the plugin. The terminal command works too: within about 15 seconds Claude Code is back to its plain setup, as if the plugin had never been there. To delete your stored keys too, type `/connect forget all` before removing.
 
