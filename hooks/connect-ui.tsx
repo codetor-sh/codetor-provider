@@ -197,7 +197,7 @@ export const register: Register = on => {
         {other && <Text color="warning" bold>● {n.model || n.name}</Text>}
         {other && n.model ? <Text color="warning">{n.name}</Text> : ''}
         {other && <Text dimColor>{n.paid ? 'billed to your API key' : 'not Claude'} · /connect claude to go back</Text>}
-        {!other && n.stray ? <Text color="warning">● An API key in your settings or shell is used instead of your /login</Text> : ''}
+        {!other && n.stray ? <Text color="warning">● An API key is used instead of your /login · restart Claude Code; if it stays, see /connect status</Text> : ''}
         {n.update ? <Text color="warning">{other ? '· ' : ''}connect {n.update} is available</Text> : ''}
         {n.update ? <Text dimColor>type /connect update</Text> : ''}
       </Box>

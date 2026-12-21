@@ -214,6 +214,10 @@ try {
     const c = settings(); c.env.ANTHROPIC_API_KEY = 'users-own-key-123456'; fs.writeFileSync(SETTINGS, JSON.stringify(c));
     r = await run(['off']); assert.equal(settings().env.ANTHROPIC_API_KEY, 'users-own-key-123456'); assert.match(r.stdout, /set outside this plugin/); assert.equal(JSON.parse((await run(['json', 'now'])).stdout).stray, true);
     ok("a key the user set themselves is left alone but pointed out");
+    fs.writeFileSync(path.join(CFG, '.claude.json'), JSON.stringify({ customApiKeyResponses: { approved: [], rejected: ['ers-own-key-123456'] } }));
+    assert.equal(JSON.parse((await run(['json', 'now'])).stdout).stray, false); delete c.env.ANTHROPIC_API_KEY; fs.writeFileSync(SETTINGS, JSON.stringify(c));
+    assert.equal(JSON.parse((await run(['json', 'now'], '', { ANTHROPIC_API_KEY: 'users-own-key-123456' })).stdout).stray, false);
+    assert.equal(JSON.parse((await run(['json', 'now'], '', { ANTHROPIC_API_KEY: 'another-key-7890123' })).stdout).stray, true); ok('no warning for a key the user declined in Claude Code');
     const cf = path.join(CFG, 'commands', 'connect.md'); assert.ok(fs.existsSync(cf)); await run(['cleanup']); assert.ok(!fs.existsSync(cf)); ok('cleanup removes the /connect command files');
   }
   console.log(`OK: ${n} check groups passed`);

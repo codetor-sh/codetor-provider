@@ -92,7 +92,13 @@ function dropLeftovers(env) {
 }
 function healSettings() { const cfg = readJson(SETTINGS, null); if (!cfg?.env || !dropLeftovers(cfg.env)) return false; writeJson(SETTINGS, cfg); return true; }
 // a key the user put into settings.json or the shell themselves: left alone, but it wins over /login, so it is pointed out
-const strayKey = () => { const e = readJson(SETTINGS, {}).env || {}; return !!(val(e.ANTHROPIC_API_KEY) || val(e.ANTHROPIC_AUTH_TOKEN) || val(process.env.ANTHROPIC_API_KEY) || val(process.env.ANTHROPIC_AUTH_TOKEN)); };
+// A key the user declined in Claude Code ("Use custom API key": no) is not used by it, so it is no reason to warn. Claude Code keeps the end of such keys.
+const CLAUDE_JSON = process.env.CLAUDE_CONFIG_DIR ? path.join(CFG_DIR, '.claude.json') : path.join(os.homedir(), '.claude.json');
+const declined = (k) => (readJson(CLAUDE_JSON, {}).customApiKeyResponses?.rejected || []).some((t) => String(t).length >= 8 && k.endsWith(t));
+const strayKey = () => {
+  const e = readJson(SETTINGS, {}).env || {}; const get = (n) => val(e[n]) || (e[n] === '' ? null : val(process.env[n]));
+  const key = get('ANTHROPIC_API_KEY'); return !!get('ANTHROPIC_AUTH_TOKEN') || !!(key && !declined(key));
+};
 const STRAY_NOTE = 'Note: an Anthropic API key is set outside this plugin (settings.json "env" or your shell). Claude Code uses it instead of your /login until you remove ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN there.';
 
 function applySettings({ name, url, key, auth, model, small, extra }) {
@@ -420,6 +426,7 @@ function cmdFallback(arg) {
 
 async function cmdStatus() {
   const st = readJson(F.state, null); const r = readJson(F.route, null);
+  if (strayKey()) console.log(STRAY_NOTE);
   if (!st) return console.log('Active: plain Claude Code (your own login). No provider configured.');
   console.log(`Active: ${st.name}`);
   if (r?.kind === 'login') console.log(`  goes to: Anthropic with your own login${r.fallbackKey ? ' (API key takes over at the plan limit)' : ''}`);
