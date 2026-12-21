@@ -9,7 +9,7 @@ Works on **Windows, macOS and Linux**. Needs Node.js 18 or newer (`node --versio
 Run this in a terminal:
 
 ```bash
-claude plugin marketplace add codetor-sh/codetor-provider && claude plugin install connect@codetor
+claude plugin marketplace add https://github.com/codetor-sh/codetor-provider.git && claude plugin install connect@codetor
 ```
 
 (On old Windows PowerShell 5, run the two commands one after the other instead of joining them with `&&`.)
@@ -19,7 +19,7 @@ Then start Claude Code again. A short note confirms the plugin is ready.
 Prefer to stay inside Claude Code? Type these two lines instead, then restart it:
 
 ```
-/plugin marketplace add codetor-sh/codetor-provider
+/plugin marketplace add https://github.com/codetor-sh/codetor-provider.git
 /plugin install connect@codetor
 ```
 
@@ -60,7 +60,7 @@ Run these in a terminal (not inside Claude Code). Restart Claude Code after each
 
 | What | Command |
 |---|---|
-| **Install** | `claude plugin marketplace add codetor-sh/codetor-provider && claude plugin install connect@codetor` |
+| **Install** | `claude plugin marketplace add https://github.com/codetor-sh/codetor-provider.git && claude plugin install connect@codetor` |
 | **Update** | `claude plugin marketplace update codetor && claude plugin update connect@codetor` |
 | **Turn off for a while** | `claude plugin disable connect@codetor` (back on: `claude plugin enable connect@codetor`) |
 | **Remove** | `claude plugin uninstall connect@codetor && claude plugin marketplace remove codetor` |
