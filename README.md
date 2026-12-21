@@ -73,7 +73,7 @@ Run `/connect off` first, so Claude Code is back to its plain setup.
 | What you see | What to do |
 |---|---|
 | `/connect` is not found | Restart Claude Code once after installing. |
-| "connect needs Node.js" | Install Node.js 18+: `winget install OpenJS.NodeJS.LTS` (Windows), `brew install node` (macOS), `sudo apt install nodejs` (Linux). |
+| "Node.js is not installed on this computer" | The plugin shows the install command for your system. Run it, restart Claude Code, type `/connect`. Windows: `winget install OpenJS.NodeJS.LTS` · macOS: `brew install node` · Linux: `sudo apt install nodejs`. |
 | "Check failed: HTTP 401" | The key was rejected. Run `/connect forget <provider>`, then `/connect` and paste a valid key. |
 | "Check failed: HTTP 402 / 429" | That API account has no credit or hit its limit. Pick another model or provider. |
 | `tool_use.id: String should match pattern` in an old conversation | Run `/connect off`, close that conversation and reopen it with `claude --resume`. |

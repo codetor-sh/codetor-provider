@@ -1,0 +1,23 @@
+#!/bin/sh
+# Starts the plugin's CLI with Node.js (or Bun). When neither is installed it says so in plain words,
+# with the install command for this system, instead of failing with "node: command not found".
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+for rt in node bun; do
+  if command -v "$rt" >/dev/null 2>&1; then
+    [ "$1" = node-check ] && exit 0 # a runtime exists: the ordinary hooks do the work
+    exec "$rt" "$ROOT/cli/connect.mjs" "$@"
+  fi
+done
+case "$(uname -s 2>/dev/null)" in
+  Darwin) HOW='brew install node  (no Homebrew? get the installer at https://nodejs.org)' ;;
+  Linux) HOW='sudo apt install nodejs  (Fedora: sudo dnf install nodejs, Arch: sudo pacman -S nodejs)' ;;
+  MINGW*|MSYS*|CYGWIN*) HOW='winget install OpenJS.NodeJS.LTS' ;;
+  *) HOW='get the installer at https://nodejs.org' ;;
+esac
+MSG="connect: Node.js is not installed on this computer. Run this command in a terminal: $HOW  Then restart Claude Code and type /connect."
+case "$1" in
+  startup|node-check) printf '{"systemMessage":"%s"}\n' "$MSG" ;;
+  hook-key) cat >/dev/null 2>&1 ;; # every prompt passes through untouched
+  *) echo "$MSG" >&2; exit 1 ;;
+esac
+exit 0

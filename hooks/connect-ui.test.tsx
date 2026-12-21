@@ -107,7 +107,7 @@ test('choosing Claude asks for no key and returns to the own account', async ($,
 
 test('a computer without Node gets install instructions, not a crash', async ($, on) => {
   on('process.run', () => ({ deny: 'spawn node ENOENT' }))
-  expect((await $.command.run({ command: 'connect' })).text).toMatch(/needs Node.js/)
+  expect((await $.command.run({ command: 'connect' })).text).toMatch(/Node.js is not installed/)
 })
 
 test('behind the router: the current model is shown, a recent model switches in one step with no wait, the limit fallback toggles', async ($, on) => {

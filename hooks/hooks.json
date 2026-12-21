@@ -7,6 +7,11 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs\" startup"
+          },
+          {
+            "type": "command",
+            "shell": "bash",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/run\" node-check"
           }
         ]
       }
