@@ -156,6 +156,7 @@ async function runUninstall($: any) {
   const manual = 'Finish in a terminal:  claude plugin uninstall connect@codetor && claude plugin marketplace remove codetor'
   const c = await cli($, ['cleanup'])
   if (!c.ok) return say(`${c.out.split('\n')[0]} ${manual}`)
+  await update($, now, () => OWN)
   try {
     for (const argv of [['claude', 'plugin', 'uninstall', 'connect@codetor'], ['claude', 'plugin', 'marketplace', 'remove', 'codetor']]) {
       const r = await $.process.run(argv, { timeoutMs: 120000 })

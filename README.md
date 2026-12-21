@@ -85,6 +85,8 @@ Skills and subagents were tested with GPT, Gemini and DeepSeek. Some models cann
 
 - **Same conversation, no copies.** Claude Code always talks to one small local router; the router sends each request to the provider you picked. Switching does not touch Claude Code's sign-in, so the conversation is never forked.
 - **Your Claude account keeps working.** With "Claude (your own account)" requests pass through unchanged, on your `/login`.
+- **No Claude account?** The other providers work without one: you only need that provider's key. A Claude sign-in is needed only for Claude itself.
+- **Your own settings stay yours.** The plugin clears only values it wrote; an `ANTHROPIC_API_KEY` in your shell keeps working after `/connect off` or after removal.
 - **Plan limit reached?** `/connect fallback on` continues on your stored Anthropic API key in the same conversation (billed to that key). It is off unless you turn it on.
 - **"Free" models still need a key.** The provider gives you a free key after sign-up; paste that one.
 - **Codex and the newest GPT models work.** The router picks the OpenAI endpoint each model needs.
@@ -115,6 +117,7 @@ Run these in a terminal (not inside Claude Code). Restart Claude Code after each
 | "Check failed: HTTP 401" | The key was rejected. Run `/connect forget <provider>`, then `/connect` and paste a valid key. |
 | "Check failed: HTTP 402 / 429" | That API account has no credit or hit its limit. Pick another model or provider. |
 | `tool_use.id: String should match pattern` in an old conversation | Run `/connect off`, close that conversation and reopen it with `claude --resume`. |
+| "Check failed" when picking a model | The model or key was refused, or the model cannot use tools. Nothing was changed; pick another model or check the key. |
 | "Credit balance too low" | Requests are going to an API key without credit. Type `/connect claude` to go back to your own account. |
 | "Signed in, but requests still use ANTHROPIC_API_KEY" | Type `/connect claude`, then restart Claude Code. If it stays, remove `ANTHROPIC_API_KEY` from `env` in `~/.claude/settings.json` and from your shell profile. |
 | "Started as API key … Copy to … and continue" | Claude Code asks this once when a conversation that began on an API key is opened with your account. Choose "Copy to … and continue". |

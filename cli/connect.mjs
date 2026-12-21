@@ -23,7 +23,6 @@ const PRESETS = process.env.CONNECT_PRESETS || path.join(ROOT, 'providers.json')
 const CATALOG_FILE = process.env.CONNECT_CATALOG || path.join(DATA, 'models.json');
 const BRIDGE_JS = process.env.CONNECT_BRIDGE || path.join(ROOT, 'bridge', 'codetor-bridge.mjs');
 const ADVISOR_OFF = { CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' }; // Anthropic's server-side tool makes third-party providers return HTTP 422
-const MANAGED_DEFAULT = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL'];
 
 const die = (m) => { console.error(m); process.exit(1); };
 const readJson = (f, d) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return d; } };
@@ -52,9 +51,11 @@ function recordRecent(name, model) { const d = readJson(F.recent, { recent: [] }
 // ---------- network ----------
 const headers = (key, auth) => ({ 'content-type': 'application/json', 'anthropic-version': '2023-06-01', ...(auth === 'api_key' ? { 'x-api-key': key } : { authorization: `Bearer ${key}`, 'x-api-key': key }) });
 const scrub = (s, ...secrets) => secrets.filter(Boolean).reduce((t, k) => t.split(k).join('***'), String(s));
+// Claude Code always sends tools: a model or endpoint that refuses them must fail here, not on the user's first message.
+const PROBE_TOOL = { name: 'ping', description: 'Connection check', input_schema: { type: 'object', properties: {} } };
 async function probe(url, key, model, auth) {
   try {
-    const r = await pfetch(`${url.replace(/\/+$/, '')}/v1/messages`, { method: 'POST', headers: headers(key, auth), body: JSON.stringify({ model: model.replace(/\[.*$/, ''), max_tokens: 8, messages: [{ role: 'user', content: 'ping' }] }), signal: AbortSignal.timeout(40000) });
+    const r = await pfetch(`${url.replace(/\/+$/, '')}/v1/messages`, { method: 'POST', headers: headers(key, auth), body: JSON.stringify({ model: model.replace(/\[.*$/, ''), max_tokens: 64, tools: [PROBE_TOOL], messages: [{ role: 'user', content: 'ping' }] }), signal: AbortSignal.timeout(40000) });
     return { status: r.status, body: scrub((await r.text()).slice(0, 300), key) };
   } catch (e) { return { status: 0, body: scrub(e.message, key) }; }
 }
@@ -69,11 +70,15 @@ const isFree = (m) => /(-|:)free$/i.test(m);
 // ---------- settings.json ----------
 // A running Claude Code window applies `env` changes live but never un-sets a variable that was REMOVED from the file:
 // it would keep calling the old (possibly stopped) address. So a value is cleared by writing '' and the empty entries
-// are deleted at the next launch (cleanBlanks).
+// are deleted a few seconds later, when every window has seen them (settle), or at the next launch.
+// Only values this plugin wrote are ever cleared: a '' would also hide a key the user keeps in the shell.
 const val = (v) => (v === undefined || v === null || v === '' ? null : v);
 function blankKey(env, k) { env[k] = ''; const b = readJson(F.blank, []); if (!b.includes(k)) writeJson(F.blank, [...b, k]); }
+const release = (env, k) => { if (val(env[k]) !== null) blankKey(env, k); };
+const SETTLE_MS = Number(process.env.CONNECT_SETTLE_MS ?? 8000);
+function settleSoon() { if (SETTLE_MS && readJson(F.blank, null)) try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'settle'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* the next launch cleans up */ } }
 function cleanBlanks() {
-  if (readJson(F.state, null)) return; const b = readJson(F.blank, null); if (!b) return;
+  const b = readJson(F.blank, null); if (!b) return;
   const cfg = readJson(SETTINGS, {}); let n = 0;
   for (const k of b) if (cfg.env && cfg.env[k] === '') { delete cfg.env[k]; n++; }
   if (n) { if (!Object.keys(cfg.env).length) delete cfg.env; writeJson(SETTINGS, cfg); }
@@ -95,21 +100,25 @@ function healSettings() { const cfg = readJson(SETTINGS, null); if (!cfg?.env ||
 // A key the user declined in Claude Code ("Use custom API key": no) is not used by it, so it is no reason to warn. Claude Code keeps the end of such keys.
 const CLAUDE_JSON = process.env.CLAUDE_CONFIG_DIR ? path.join(CFG_DIR, '.claude.json') : path.join(os.homedir(), '.claude.json');
 const declined = (k) => (readJson(CLAUDE_JSON, {}).customApiKeyResponses?.rejected || []).some((t) => String(t).length >= 8 && k.endsWith(t));
+// Without any Claude sign-in Claude Code sends nothing at all ("Not logged in"). For another provider the router replaces the credential anyway,
+// so this stand-in is enough. It is never used when the user is signed in: that would look like another account and fork the conversation.
+const STAND_IN = 'connect-plugin-no-claude-login';
+const envNow = (n) => { const e = readJson(SETTINGS, {}).env || {}; const v = val(e[n]) || (e[n] === '' ? null : val(process.env[n])); return v === STAND_IN ? null : v; };
+const hasClaudeLogin = () => !!(readJson(CLAUDE_JSON, {}).oauthAccount || envNow('CLAUDE_CODE_OAUTH_TOKEN'));
 const strayKey = () => {
-  const e = readJson(SETTINGS, {}).env || {}; const get = (n) => val(e[n]) || (e[n] === '' ? null : val(process.env[n]));
+  const get = envNow;
   const key = get('ANTHROPIC_API_KEY'); return !!get('ANTHROPIC_AUTH_TOKEN') || !!(key && !declined(key));
 };
 const STRAY_NOTE = 'Note: Claude Code is using an Anthropic API key that you set yourself, not your /login. To use /login instead, remove ANTHROPIC_API_KEY from your settings or shell and restart Claude Code.';
 
-function applySettings({ name, url, key, auth, model, small, extra }) {
+function applySettings({ name, url, token, extra }) {
   const cfg = readJson(SETTINGS, {}); cfg.env = cfg.env || {}; dropLeftovers(cfg.env);
   const st = readJson(F.state, {}); const prev = st.previous || {}; const mine = ownKeys();
   for (const k of Object.keys(prev)) if (mine.has(prev[k])) prev[k] = null;
-  const useKey = auth === 'api_key';
-  const want = { ANTHROPIC_BASE_URL: url || null, ANTHROPIC_AUTH_TOKEN: useKey ? null : key, ANTHROPIC_API_KEY: useKey ? key : null, ANTHROPIC_MODEL: model || null, ANTHROPIC_SMALL_FAST_MODEL: small || null, ...(extra || {}) };
+  const want = { ANTHROPIC_BASE_URL: url, ...(token ? { ANTHROPIC_AUTH_TOKEN: token } : {}), ...(extra || {}) };
   // restore keys the previous provider wrote and the new one does not need (leave no leftovers)
-  for (const k of st.managed || []) if (!(k in want)) { if (prev[k] == null) blankKey(cfg.env, k); else cfg.env[k] = prev[k]; delete prev[k]; }
-  for (const [k, v] of Object.entries(want)) { if (!(k in prev)) prev[k] = val(cfg.env[k]) ?? (/^no_proxy$/i.test(k) ? val(process.env[k]) : null); if (val(v) === null) blankKey(cfg.env, k); else cfg.env[k] = String(v); }
+  for (const k of st.managed || []) if (!(k in want)) { if (prev[k] == null) release(cfg.env, k); else cfg.env[k] = prev[k]; delete prev[k]; }
+  for (const [k, v] of Object.entries(want)) { if (!(k in prev)) prev[k] = val(cfg.env[k]) ?? (/^no_proxy$/i.test(k) ? val(process.env[k]) : null); if (val(v) === null) release(cfg.env, k); else cfg.env[k] = String(v); }
   if (fs.existsSync(SETTINGS) && !fs.existsSync(F.backup)) fs.copyFileSync(SETTINGS, F.backup);
   writeJson(F.state, { previous: prev, managed: Object.keys(want), name });
   writeJson(SETTINGS, cfg);
@@ -117,8 +126,8 @@ function applySettings({ name, url, key, auth, model, small, extra }) {
 function restoreSettings() {
   const st = readJson(F.state, null); const cfg = readJson(SETTINGS, {}); cfg.env = cfg.env || {}; dropLeftovers(cfg.env); const mine = ownKeys();
   // no provider recorded: still release windows that remember an old address (values the user set themselves are left alone)
-  if (!st) { for (const k of MANAGED_DEFAULT) if (val(cfg.env[k]) === null) blankKey(cfg.env, k); writeJson(SETTINGS, cfg); return false; }
-  for (const [k, v] of Object.entries(st.previous || {})) { if (val(v) === null || mine.has(v)) blankKey(cfg.env, k); else cfg.env[k] = v; }
+  if (!st) { if (val(cfg.env.ANTHROPIC_BASE_URL) === null) blankKey(cfg.env, 'ANTHROPIC_BASE_URL'); writeJson(SETTINGS, cfg); return false; }
+  for (const [k, v] of Object.entries(st.previous || {})) { if (val(v) === null || mine.has(v)) release(cfg.env, k); else cfg.env[k] = v; }
   writeJson(SETTINGS, cfg); try { fs.unlinkSync(F.state); } catch { /* not present */ }
   return true;
 }
@@ -392,12 +401,14 @@ async function cmdUse(args) {
   } else writeJson(F.route, route);
   // behind a proxy Claude Code would send even 127.0.0.1 through it: exempt this computer
   if (hasProxy()) { extra.NO_PROXY = localNoProxy(); extra.no_proxy = extra.NO_PROXY; }
-  applySettings({ name, url: routerUrl(b), key: null, auth: 'bearer', model: null, small: null, extra });
+  const signedIn = hasClaudeLogin() || strayKey();
+  applySettings({ name, url: routerUrl(b), token: route.kind !== 'login' && !signedIn ? STAND_IN : null, extra }); settleSoon();
   if (legacy && !legacy.router) retireBridge(legacy);
   if (route.model) recordRecent(name, route.model);
   if (route.kind === 'login') { console.log(`OK: ${name}. The conversation continues in the same window.${route.fallbackKey ? ' When the plan limit is reached, the stored Anthropic API key takes over.' : ''}`); if (model) console.log(`Note: to pick a Claude model, type /model in Claude Code (requested: ${model}).`); }
   else console.log(`OK: ${name}${route.model ? ` (model: ${route.model})` : ''} — check passed. The conversation continues in the same window.`);
   if (probeModel !== '' || route.upstream === 'https://api.anthropic.com') console.log('The Claude model is the one picked with /model; usage is billed to your API key.');
+  if (route.kind === 'login' && !signedIn) console.log('Note: no Claude sign-in was found on this computer. Type /login to sign in.');
   if (route.kind === 'login' && strayKey()) console.log(STRAY_NOTE);
   console.log('Full reset to plain Claude Code: off');
 }
@@ -406,7 +417,7 @@ async function cmdOff() {
   const old = readJson(F.bridge, null); const had = restoreSettings();
   try { fs.unlinkSync(F.bridge); } catch { /* not present */ }
   try { fs.unlinkSync(F.route); } catch { /* not present */ }
-  retireBridge(old);
+  retireBridge(old); settleSoon();
   let fixed = 0; try { fixed = repairFiles(); } catch { /* silent */ }
   console.log(had ? 'Restored: Claude Code works with Anthropic again.' : 'Already in default mode.');
   if (fixed) console.log(`Repaired ${fixed} old tool id(s) left by an earlier version. ${REPAIR_NOTE}`);
@@ -492,7 +503,7 @@ async function cmdCleanup() {
   for (const n of ['connect', 'connect-key']) { const f = path.join(CFG_DIR, 'commands', `${n}.md`); try { if (fs.readFileSync(f, 'utf8').includes(MARK)) fs.unlinkSync(f); } catch { /* not present */ } }
   console.log('Clean. Now remove the plugin: claude plugin uninstall connect@codetor && claude plugin marketplace remove codetor');
 }
-async function cmdStartup() { try { cleanBlanks(); } catch { /* silent */ } try { repairFiles(); } catch { /* silent */ } try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } let healed = false; try { migrateLegacy(); healed = healSettings(); } catch { /* silent */ } await cmdEnsure(true).then(() => {}, () => {}); try { startupNotes(healed); } catch { /* silent */ } }
+async function cmdStartup() { try { cleanBlanks(); } catch { /* silent */ } try { repairFiles(); } catch { /* silent */ } try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } let healed = false; try { migrateLegacy(); healed = healSettings(); if (healed) settleSoon(); } catch { /* silent */ } await cmdEnsure(true).then(() => {}, () => {}); try { startupNotes(healed); } catch { /* silent */ } }
 
 // Machine-readable data for the in-terminal /connect dialog (the mod in mod/connect-ui.tsx).
 async function cmdJson(what, q) {
@@ -543,6 +554,7 @@ try {
     case 'pending': cmdPending(rest[0], rest[1]); break;
     case 'hook-key': await cmdHookKey(); break;
     case 'scrub': await cmdScrub(rest[0]); break;
+    case 'settle': await new Promise((r) => setTimeout(r, SETTLE_MS)); cleanBlanks(); break;
     case 'cleanup': await cmdCleanup(); break;
     case 'update-check': await cmdUpdateCheck(); break;
     case 'repair': cmdRepair(); break;

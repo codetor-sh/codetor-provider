@@ -48,7 +48,8 @@ fs.writeFileSync(catalog, JSON.stringify({
   'github-copilot': { id: 'github-copilot', name: 'Copilot', env: [], api: 'https://example.invalid', models: {} },
   noapi: { id: 'noapi', name: 'No Api Provider', env: [], npm: '@ai-sdk/unknown', models: {} },
 }));
-const env = { ...process.env, CONNECT_CATALOG: catalog, CLAUDE_CONFIG_DIR: CFG, CONNECT_PRESETS: presets, CONNECT_NO_BROWSER: '1', CONNECT_NO_FETCH: '1', CONNECT_ROUTER_PORT: String(BR_PORT), CONNECT_REAP_MS: '150' };
+for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'CLAUDE_CODE_OAUTH_TOKEN']) delete process.env[k];
+const env = { ...process.env, CONNECT_SETTLE_MS: '0', CONNECT_CATALOG: catalog, CLAUDE_CONFIG_DIR: CFG, CONNECT_PRESETS: presets, CONNECT_NO_BROWSER: '1', CONNECT_NO_FETCH: '1', CONNECT_ROUTER_PORT: String(BR_PORT), CONNECT_REAP_MS: '150' };
 for (const k of Object.keys(env)) if (k.startsWith('ANTHROPIC')) delete env[k];
 // spawnSync would block the fake server (same process), so run asynchronously
 const readJsonT = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
@@ -80,10 +81,13 @@ try {
   r = await run(['models', 'mockbearer']); assert.ok(r.stdout.indexOf('beta-free  [FREE]') >= 0 && r.stdout.indexOf('beta-free  [FREE]') < r.stdout.indexOf('alpha')); ok('models: FREE first');
 
   r = await run(['use', 'mockbearer']); assert.equal(r.status, 0, r.stderr + r.stdout); assert.match(r.stdout, /^OK/); assert.ok(!r.stdout.includes(KEY));
-  let e = settings().env; assert.match(e.ANTHROPIC_BASE_URL, ROUTER_URL); assert.equal(e.ANTHROPIC_AUTH_TOKEN, ''); assert.equal(e.ANTHROPIC_API_KEY, ''); assert.equal(e.ANTHROPIC_MODEL, ''); assert.equal(e.FOO, '1'); assert.equal(settings().theme, 'dark');
+  let e = settings().env; assert.match(e.ANTHROPIC_BASE_URL, ROUTER_URL); assert.ok(!('ANTHROPIC_API_KEY' in e)); assert.equal(e.ANTHROPIC_AUTH_TOKEN, 'connect-plugin-no-claude-login'); assert.equal(e.ANTHROPIC_MODEL, 'old-model'); assert.equal(e.FOO, '1'); assert.equal(settings().theme, 'dark');
   assert.ok(!fs.readFileSync(SETTINGS, 'utf8').includes(KEY)); assert.deepEqual({ kind: route().kind, model: route().model, upstream: route().upstream }, { kind: 'anthropic', model: 'beta-free', upstream: `http://127.0.0.1:${MOCK_PORT}` });
   if (process.platform !== 'win32') assert.equal((fs.statSync(dataFile('route.json')).mode & 0o777).toString(8), '600');
   assert.ok(fs.existsSync(path.join(CFG, 'settings.json.connect.bak'))); ok('use: Claude Code gets only the router address (no key, no token), the route file holds the target, backup taken');
+
+  fs.writeFileSync(path.join(CFG, '.claude.json'), JSON.stringify({ oauthAccount: { a: 1 } })); await run(['use', 'mockbearer']); assert.ok(!settings().env.ANTHROPIC_AUTH_TOKEN);
+  ok('stand-in token only while there is no Claude sign-in');
 
   { const before = fs.readFileSync(SETTINGS, 'utf8'); const pid = readJsonT(dataFile('bridge.json')).pid;
     r = await run(['use', 'mockanthropic']); assert.equal(r.status, 0, r.stderr + r.stdout); assert.equal(route().auth, 'api_key'); assert.equal(route().name, 'MockAnthropic');
@@ -94,7 +98,7 @@ try {
 
   r = await run(['status']); assert.match(r.stdout, /Active: MockAnthropic/); assert.ok(!r.stdout.includes(KEY)); ok('status does not show the key');
 
-  r = await run(['off']); e = settings().env; assert.match(r.stdout, /Restored/); assert.equal(e.ANTHROPIC_MODEL, 'old-model'); assert.equal(e.FOO, '1'); assert.equal(e.ANTHROPIC_API_KEY, ''); assert.equal(e.ANTHROPIC_BASE_URL, ''); ok('off: original settings (old-model) restored; cleared values are written empty so open windows let go of them');
+  r = await run(['off']); e = settings().env; assert.match(r.stdout, /Restored/); assert.equal(e.ANTHROPIC_MODEL, 'old-model'); assert.equal(e.FOO, '1'); assert.ok(!('ANTHROPIC_API_KEY' in e), 'a key in the shell must not be hidden'); assert.equal(e.ANTHROPIC_BASE_URL, ''); ok('off: original settings (old-model) restored; cleared values are written empty so open windows let go of them');
   await run(['startup']); e = settings().env; assert.ok(!('ANTHROPIC_BASE_URL' in e) && !('ANTHROPIC_API_KEY' in e) && !('EXTRA_ONE' in e)); assert.equal(e.FOO, '1'); assert.equal(e.ANTHROPIC_MODEL, 'old-model');
   await run(['off']); e = settings().env; assert.equal(e.ANTHROPIC_BASE_URL, ''); assert.equal(e.ANTHROPIC_MODEL, 'old-model'); ok('next launch removes the empty entries; off without a provider still releases open windows');
 
@@ -219,6 +223,14 @@ try {
     assert.equal(JSON.parse((await run(['json', 'now'], '', { ANTHROPIC_API_KEY: 'users-own-key-123456' })).stdout).stray, false);
     assert.equal(JSON.parse((await run(['json', 'now'], '', { ANTHROPIC_API_KEY: 'another-key-7890123' })).stdout).stray, true); ok('no warning for a key the user declined in Claude Code');
     const cf = path.join(CFG, 'commands', 'connect.md'); assert.ok(fs.existsSync(cf)); await run(['cleanup']); assert.ok(!fs.existsSync(cf)); ok('cleanup removes the /connect command files');
+  }
+  {
+    const c = settings(); c.env = { FOO: '1' }; fs.writeFileSync(SETTINGS, JSON.stringify(c)); fs.writeFileSync(path.join(CFG, '.claude.json'), '{}'); await run(['key', 'mockbearer'], KEY);
+    r = await run(['use', 'mockbearer'], '', { ANTHROPIC_API_KEY: 'shell-key-1234567890' }); assert.equal(r.status, 0, r.stderr + r.stdout); assert.ok(!('ANTHROPIC_AUTH_TOKEN' in settings().env) && !('ANTHROPIC_API_KEY' in settings().env));
+    r = await run(['use', 'mockbearer']); assert.ok(settings().env.ANTHROPIC_AUTH_TOKEN); assert.equal(JSON.parse((await run(['json', 'now'])).stdout).stray, false);
+    r = await run(['use', 'claude']); assert.match(r.stdout, /Type \/login to sign in/); assert.equal(settings().env.ANTHROPIC_AUTH_TOKEN, '');
+    await run(['off'], '', { CONNECT_SETTLE_MS: '200' }); await new Promise((res) => setTimeout(res, 1200)); assert.deepEqual(settings().env, { FOO: '1' });
+    ok('users without a Claude login or with a shell key: nothing of theirs is hidden, and off leaves the settings exactly as before');
   }
   console.log(`OK: ${n} check groups passed`);
 } catch (err) { console.error('ERROR:', err.message); process.exitCode = 1; }
