@@ -23,7 +23,10 @@ const score = (text: string, q: string) => {
 }
 const kTokens = (n: number) => (n >= 1000000 ? `${Math.round(n / 100000) / 10}M` : n ? `${Math.round(n / 1000)}K` : '')
 
-const NO_NODE = 'connect: Node.js is not installed on this computer. Run the command for your system in a terminal, then restart Claude Code and type /connect.  Windows: winget install OpenJS.NodeJS.LTS  ·  macOS: brew install node  ·  Linux: sudo apt install nodejs  ·  or get the installer at nodejs.org'
+// only the command for this system is shown; when the system is unknown, all three
+const PLATFORM = typeof process !== 'undefined' && process?.platform ? String(process.platform) : ''
+const NODE_HOW = PLATFORM === 'win32' ? 'winget install OpenJS.NodeJS.LTS' : PLATFORM === 'darwin' ? 'brew install node' : PLATFORM === 'linux' ? 'sudo apt install nodejs' : 'Windows: winget install OpenJS.NodeJS.LTS  ·  macOS: brew install node  ·  Linux: sudo apt install nodejs'
+const NO_NODE = `connect: Node.js is not installed on this computer. Run this command in a terminal: ${NODE_HOW}  (or get the installer at nodejs.org). Then restart Claude Code and type /connect.`
 
 async function cli($: any, args: string[], stdin?: string) {
   for (const runtime of ['node', 'bun']) {

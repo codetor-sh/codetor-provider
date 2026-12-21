@@ -140,7 +140,7 @@
     },
     {
       "id": "moonshotai",
-      "name": "Moonshot Kimi",
+      "name": "Kimi (Moonshot AI)",
       "base_url": "https://api.moonshot.ai/anthropic",
       "model": "",
       "small_model": "",
@@ -149,6 +149,19 @@
       "env": {
         "CLAUDE_CODE_DISABLE_ADVISOR_TOOL": "1"
       }
+    },
+    {
+      "id": "kimi-code-plan-global",
+      "name": "Kimi For Coding (kimi.ai plan)",
+      "base_url": "",
+      "bridge": {
+        "upstream": "https://api.kimi.ai/coding/v1",
+        "port": 18744
+      },
+      "model": "kimi-for-coding",
+      "small_model": "",
+      "tier": "subscription plan",
+      "status": "untested"
     },
     {
       "id": "zai",

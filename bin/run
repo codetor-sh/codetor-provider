@@ -9,12 +9,19 @@ for rt in node bun; do
   fi
 done
 case "$(uname -s 2>/dev/null)" in
-  Darwin) HOW='brew install node  (no Homebrew? get the installer at https://nodejs.org)' ;;
-  Linux) HOW='sudo apt install nodejs  (Fedora: sudo dnf install nodejs, Arch: sudo pacman -S nodejs)' ;;
+  Darwin) if command -v brew >/dev/null 2>&1; then HOW='brew install node'; else HOW='get the macOS installer at https://nodejs.org'; fi ;;
+  Linux)
+    if command -v apt-get >/dev/null 2>&1; then HOW='sudo apt install nodejs'
+    elif command -v dnf >/dev/null 2>&1; then HOW='sudo dnf install nodejs'
+    elif command -v pacman >/dev/null 2>&1; then HOW='sudo pacman -S nodejs'
+    elif command -v zypper >/dev/null 2>&1; then HOW='sudo zypper install nodejs'
+    elif command -v apk >/dev/null 2>&1; then HOW='sudo apk add nodejs'
+    else HOW='get the installer at https://nodejs.org'; fi ;;
   MINGW*|MSYS*|CYGWIN*) HOW='winget install OpenJS.NodeJS.LTS' ;;
   *) HOW='get the installer at https://nodejs.org' ;;
 esac
-MSG="connect: Node.js is not installed on this computer. Run this command in a terminal: $HOW  Then restart Claude Code and type /connect."
+case "$HOW" in get*) DO="To install it, $HOW." ;; *) DO="Run this command in a terminal: $HOW" ;; esac
+MSG="connect: Node.js is not installed on this computer. $DO  Then restart Claude Code and type /connect."
 case "$1" in
   startup|node-check) printf '{"systemMessage":"%s"}\n' "$MSG" ;;
   hook-key) cat >/dev/null 2>&1 ;; # every prompt passes through untouched
