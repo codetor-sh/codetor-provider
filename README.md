@@ -2,7 +2,15 @@
 
 Use GPT, Gemini, DeepSeek, your own Anthropic API key and 300+ other providers inside Claude Code — and switch between them **in the same conversation**. Going back to your own Claude account is one command.
 
-Works on **Windows, macOS and Linux**. Needs Node.js 18 or newer (`node --version`).
+Made for **macOS, Windows and Linux**; tested on macOS so far. Needs Node.js 18 or newer (`node --version`).
+
+## What it does
+
+Claude Code stays exactly as it is: same window, same tools, same conversation. Only the model that answers changes. This is useful when:
+
+- your Claude plan limit is reached and you want to keep working on another model;
+- a simple job can go to a cheaper or free model;
+- you want to see how different models handle the same task.
 
 ## Install (one command)
 
@@ -43,6 +51,36 @@ Prefer to stay inside Claude Code? Type these two lines instead, then restart it
 
 Recently used models appear at the top of the picker, so switching back is two key presses.
 
+## What stays and what changes
+
+| Stays the same | Changes |
+|---|---|
+| The conversation and its history | The model that answers |
+| File, terminal and search tools | The quality of the answers: other models can be weaker at coding |
+| Your skills and subagents | Who receives the conversation (see Privacy) |
+| Your Claude sign-in | Who bills the usage: the provider whose key you use |
+
+Subagents also run on the model you picked, even if their file names a Claude model.
+
+## How it works
+
+1. The plugin starts a small router on your own computer.
+2. Claude Code sends its requests to that router.
+3. The router passes each request to the provider you picked. For GPT, Gemini and similar services it also translates the request and the answer between the two formats.
+
+## Tested providers
+
+| Provider | State |
+|---|---|
+| Claude (your own account) | tested |
+| Anthropic (your own API key) | tested |
+| OpenAI (GPT, Codex) | tested |
+| Gemini (Google) | tested |
+| DeepSeek | tested |
+| Kimi, OpenRouter, Groq, Cerebras, Mistral, NVIDIA, Z.ai and the rest of the catalogue | listed, not tested yet |
+
+Skills and subagents were tested with GPT, Gemini and DeepSeek. Some models cannot call tools and do not work in Claude Code; they are hidden from the list.
+
 ## Good to know
 
 - **Same conversation, no copies.** Claude Code always talks to one small local router; the router sends each request to the provider you picked. Switching does not touch Claude Code's sign-in, so the conversation is never forked.
@@ -51,7 +89,6 @@ Recently used models appear at the top of the picker, so switching back is two k
 - **"Free" models still need a key.** The provider gives you a free key after sign-up; paste that one.
 - **Codex and the newest GPT models work.** The router picks the OpenAI endpoint each model needs.
 - **Anthropic with your own API key:** the Claude model is the one you pick with `/model`.
-- **Other models are not Claude.** They can be weaker at file edits and tool calls.
 - **You always see what answers.** While another provider is in use, a yellow line above the prompt shows the model and the provider. Claude Code's own status line keeps its Claude model name.
 
 ## Install, update, remove — all commands
@@ -86,9 +123,11 @@ Run these in a terminal (not inside Claude Code). Restart Claude Code after each
 
 ## Privacy
 
-- Keys are stored only on your computer, in the Claude Code config folder (`connect/keys.json`, readable by your user only).
-- The router listens on `127.0.0.1` only and sends requests only to the provider you picked.
+- **The provider you pick receives your conversation**, including the files the model reads. Keep this in mind with confidential projects.
+- Keys are stored only on your computer, in the `connect` folder of the Claude Code config folder. The files are not encrypted, but only your user account can read them.
 - Keys are never written to the chat, the logs or `settings.json`.
+- The router listens on `127.0.0.1` only, so other computers cannot use it.
+- Besides the provider, the plugin contacts only [models.dev](https://models.dev) (the model list) and GitHub (to check for a new version). No conversation or key is sent there.
 
 ## For developers
 
