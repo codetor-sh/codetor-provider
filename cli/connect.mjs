@@ -162,7 +162,7 @@ async function routerStart({ port, secret, fixedPort = false } = {}) {
     if (!free) die(`No free port near ${port} for the router.`); port = free;
   }
   const out = fs.openSync(F.log, 'a', 0o600);
-  const child = spawn(process.execPath, [BRIDGE_JS], { detached: true, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, BRIDGE_PORT: String(port), BRIDGE_ROUTE: F.route, BRIDGE_SECRET: secret, ...(isInstalled() ? { BRIDGE_WATCH: INSTALLED, BRIDGE_CLEANUP: fileURLToPath(import.meta.url) } : {}) } });
+  const child = spawn(process.execPath, [BRIDGE_JS], { detached: true, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, BRIDGE_PORT: String(port), BRIDGE_ROUTE: F.route, BRIDGE_SECRET: secret, ...(isInstalled() ? { BRIDGE_WATCH: INSTALLED, BRIDGE_SETTINGS: SETTINGS, BRIDGE_CLEANUP: fileURLToPath(import.meta.url) } : {}) } });
   child.unref();
   for (let i = 0; i < 50; i++) { if (await health(port) && pidAlive(child.pid)) break; if (i === 49) { try { process.kill(child.pid); } catch { /* */ } die(`Router did not start (port ${port} may be busy). Log: ${F.log}`); } await sleep(200); }
   const b = { router: true, port, secret, pid: child.pid }; writeJson(F.bridge, b);

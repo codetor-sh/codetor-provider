@@ -388,14 +388,15 @@ const server = http.createServer(async (req, res) => {
 });
 server.listen(PORT, '127.0.0.1', () => log(`codetor-bridge ready 127.0.0.1:${PORT} -> ${ROUTE_FILE ? 'router' : new URL(UP).host}`));
 
-// The plugin was uninstalled: put Claude Code back to its plain setup (the cleanup also stops this process a little later).
+// The plugin was uninstalled or disabled: put Claude Code back to its plain setup (the cleanup also stops this process a little later).
 const WATCH = process.env.BRIDGE_WATCH || '', CLEANUP = process.env.BRIDGE_CLEANUP || '';
 if (WATCH && CLEANUP) {
   let gone = 0;
   const t = setInterval(() => {
     let there = true; try { there = fs.readFileSync(WATCH, 'utf8').includes('"connect@codetor"'); } catch { /* unreadable: decide nothing */ }
+    try { if (JSON.parse(fs.readFileSync(process.env.BRIDGE_SETTINGS || '', 'utf8')).enabledPlugins?.['connect@codetor'] === false) there = false; } catch { /* same */ }
     gone = there ? 0 : gone + 1; if (gone < 2) return; // twice in a row: an update rewrites the file
-    clearInterval(t); log('plugin removed: restoring plain Claude Code');
+    clearInterval(t); log('plugin removed or disabled: restoring plain Claude Code');
     const c = spawn(process.execPath, [CLEANUP, 'cleanup'], { detached: true, stdio: 'ignore', windowsHide: true }); c.on('error', () => {}); c.unref();
   }, Number(process.env.BRIDGE_WATCH_MS || 5000));
 }

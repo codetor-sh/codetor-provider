@@ -81,6 +81,7 @@ Run these in a terminal (not inside Claude Code). Restart Claude Code after each
 | "Credit balance too low" | Requests are going to an API key without credit. Type `/connect claude` to go back to your own account. |
 | "Signed in, but requests still use ANTHROPIC_API_KEY" | Type `/connect claude`, then restart Claude Code. If it stays, remove `ANTHROPIC_API_KEY` from `env` in `~/.claude/settings.json` and from your shell profile. |
 | "Started as API key … Copy to … and continue" | Claude Code asks this once when a conversation that began on an API key is opened with your account. Choose "Copy to … and continue". |
+| Claude Code cannot connect after the plugin was removed | Rare: it was removed while its router was not running (for example right after a restart of the computer). Delete the `ANTHROPIC_BASE_URL` line from `env` in `~/.claude/settings.json`. |
 | Anything else | `/connect off` always returns Claude Code to its plain setup. |
 
 ## Privacy
