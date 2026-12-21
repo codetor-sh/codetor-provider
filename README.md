@@ -1,68 +1,94 @@
 # connect — `/connect` for Claude Code
 
-Bring OpenCode's `/connect` to Claude Code: pick any provider and model from a live catalogue, add your API key securely inside a clean terminal window, and keep chatting in the same session without restarting or losing context.
+Use GPT, Gemini, DeepSeek, your own Anthropic API key and 300+ other providers inside Claude Code — and switch between them **in the same conversation**. Going back to your own Claude account is one command.
 
-Works on **Windows, macOS, and Linux** (requires Node.js 18+, which ships with Claude Code).
+Works on **Windows, macOS and Linux**. Needs Node.js 18 or newer (`node --version`).
 
----
+## Install (one command)
 
-## 🚀 Quick Install (One Command)
+Run this in a terminal:
 
-Run this once in any terminal, then restart Claude Code:
 ```bash
-claude plugin install connect --marketplace codetor-sh/codetor-provider
+claude plugin marketplace add codetor-sh/codetor-provider && claude plugin install connect@codetor
 ```
 
-*(Inside Claude Code, you can also run: `/plugin install connect --marketplace codetor-sh/codetor-provider`)*
+(On old Windows PowerShell 5, run the two commands one after the other instead of joining them with `&&`.)
 
----
+Then start Claude Code again. A short note confirms the plugin is ready.
 
-## 🔄 How to Update
+Prefer to stay inside Claude Code? Type these two lines instead, then restart it:
 
-When a new version is released, update it instantly with this command (then restart Claude Code):
+```
+/plugin marketplace add codetor-sh/codetor-provider
+/plugin install connect@codetor
+```
+
+## Use
+
+1. Type `/connect`.
+2. Pick a provider (arrow keys, or type to search).
+3. First time only: paste that provider's API key into the key field. It is stored on your computer and never enters the chat.
+4. Pick a model. Your next message goes to it — same conversation, same history.
+
+| You want to | Type |
+|---|---|
+| Open the picker | `/connect` |
+| Go back to your own Claude account | `/connect claude` |
+| See where requests go now | `/connect status` |
+| Remove every change the plugin made | `/connect off` |
+| Keep working on your API key when your Claude plan limit is reached | `/connect fallback on` |
+| Delete a stored key | `/connect forget <provider>` |
+
+Recently used models appear at the top of the picker, so switching back is two key presses.
+
+## Good to know
+
+- **Same conversation, no copies.** Claude Code always talks to one small local router; the router sends each request to the provider you picked. Switching does not touch Claude Code's sign-in, so the conversation is never forked.
+- **Your Claude account keeps working.** With "Claude (your own account)" requests pass through unchanged, on your `/login`.
+- **Plan limit reached?** `/connect fallback on` continues on your stored Anthropic API key in the same conversation (billed to that key). It is off unless you turn it on.
+- **"Free" models still need a key.** The provider gives you a free key after sign-up; paste that one.
+- **Codex and the newest GPT models work.** The router picks the OpenAI endpoint each model needs.
+- **Anthropic with your own API key:** the Claude model is the one you pick with `/model`.
+- **Other models are not Claude.** They can be weaker at file edits and tool calls.
+- Claude Code's status line keeps showing its own model name; `/connect status` shows the real destination.
+
+## Update
+
 ```bash
 claude plugin marketplace update codetor && claude plugin update connect@codetor
 ```
 
----
+Then restart Claude Code.
 
-## 💡 How to Use
-
-1. **Open the dialog:** Type `/connect` inside Claude Code.
-2. **Select your provider:** A clean interactive window opens in your terminal:
-   - Use **Arrow keys** to move up/down.
-   - **Type** to instantly search among 300+ providers and 10,000+ models from the live [models.dev](https://models.dev) catalogue.
-   - Press **Enter** to pick.
-3. **Switch to your own Claude account (/login):** Select **"Claude (your own account, no key needed)"** at the very top of the list. It switches back instantly with zero prompts.
-4. **Use another LLM (Gemini, DeepSeek, OpenAI, etc.):** 
-   - Select the provider.
-   - If it is your first time, a secure prompt asks for your API key. Type or paste your key (it stays locally on your computer in `keys.json` with secure `0600` permissions and **never** enters chat history or prompts).
-   - Select your model (Free models are marked with `[FREE]`, and recommended models appear first).
-5. **Keep chatting:** The conversation continues seamlessly in the same window!
-
----
-
-## 🎛️ Handy Commands & Shortcuts
-
-- **Switch back to Claude:** `/connect claude` (or `/connect off`)
-- **Check current model & provider:** `/connect status`
-- **Remove a saved API key:** `/connect forget <provider>` (e.g., `/connect forget Gemini`)
-- **List available providers/models:** `/connect list`
-
----
-
-## 🔌 How it Works under the Hood
-
-- **Direct Endpoints:** Providers using Anthropic's native format (DeepSeek, Kimi, GLM, Anthropic) are called directly.
-- **Local Translator:** For OpenAI-compatible and Gemini endpoints, a zero-dependency lightweight translator runs locally on your machine at `http://127.0.0.1:<port>`. Nothing is installed globally, and no traffic leaves your machine except to the chosen provider's official API.
-- **Self-Healing:** If the local bridge process ever stops, your next message automatically restarts it in the background.
-- **Proxy Support:** Automatically respects corporate `HTTPS_PROXY` / `HTTP_PROXY` settings while exempting local addresses (`NO_PROXY`).
-
----
-
-## 🧪 Running Tests
+## Uninstall
 
 ```bash
-node tests/connect.test.mjs    # CLI logic, key store, switching, translator lifecycle
-node tests/bridge.test.mjs     # Translator wire format, streaming, tool calls
+claude plugin uninstall connect@codetor
+```
+
+Run `/connect off` first, so Claude Code is back to its plain setup.
+
+## Trouble?
+
+| What you see | What to do |
+|---|---|
+| `/connect` is not found | Restart Claude Code once after installing. |
+| "connect needs Node.js" | Install Node.js 18+: `winget install OpenJS.NodeJS.LTS` (Windows), `brew install node` (macOS), `sudo apt install nodejs` (Linux). |
+| "Check failed: HTTP 401" | The key was rejected. Run `/connect forget <provider>`, then `/connect` and paste a valid key. |
+| "Check failed: HTTP 402 / 429" | That API account has no credit or hit its limit. Pick another model or provider. |
+| `tool_use.id: String should match pattern` in an old conversation | Run `/connect off`, close that conversation and reopen it with `claude --resume`. |
+| Anything else | `/connect off` always returns Claude Code to its plain setup. |
+
+## Privacy
+
+- Keys are stored only on your computer, in the Claude Code config folder (`connect/keys.json`, readable by your user only).
+- The router listens on `127.0.0.1` only and sends requests only to the provider you picked.
+- Keys are never written to the chat, the logs or `settings.json`.
+
+## For developers
+
+```bash
+node tests/connect.test.mjs    # CLI: keys, switching, router lifecycle, repair
+node tests/bridge.test.mjs     # router and translator: formats, streaming, tool calls
+claude plugin test .           # the in-terminal dialog
 ```

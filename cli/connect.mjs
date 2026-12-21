@@ -2,6 +2,7 @@
 // connect — switches Claude Code's model to another provider (the engine behind the /connect command).
 // Zero-dependency Node 18+. Meant for Windows, macOS and Linux (no shell/stty/ps).
 // Keys never enter the chat: `/connect-key <key>` in Claude Code (a hook intercepts it before the model) or a hidden prompt in a terminal (`key`).
+import net from 'node:net';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -17,7 +18,7 @@ const ROOT = path.resolve(HERE, '..');
 const CFG_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const SETTINGS = path.join(CFG_DIR, 'settings.json');
 const DATA = process.env.CONNECT_DATA_DIR || path.join(CFG_DIR, 'connect');
-const F = { keys: path.join(DATA, 'keys.json'), state: path.join(DATA, 'state.json'), bridge: path.join(DATA, 'bridge.json'), log: path.join(DATA, 'bridge.log'), pending: path.join(DATA, 'pending.json'), recent: path.join(DATA, 'model.json'), scrub: path.join(DATA, 'scrub.json'), blank: path.join(DATA, 'blank.json'), backup: path.join(CFG_DIR, 'settings.json.connect.bak') };
+const F = { keys: path.join(DATA, 'keys.json'), state: path.join(DATA, 'state.json'), bridge: path.join(DATA, 'bridge.json'), log: path.join(DATA, 'bridge.log'), pending: path.join(DATA, 'pending.json'), recent: path.join(DATA, 'model.json'), scrub: path.join(DATA, 'scrub.json'), blank: path.join(DATA, 'blank.json'), live: path.join(DATA, 'live.json'), route: path.join(DATA, 'route.json'), opts: path.join(DATA, 'options.json'), backup: path.join(CFG_DIR, 'settings.json.connect.bak') };
 const PRESETS = process.env.CONNECT_PRESETS || path.join(ROOT, 'providers.json');
 const CATALOG_FILE = process.env.CONNECT_CATALOG || path.join(DATA, 'models.json');
 const BRIDGE_JS = process.env.CONNECT_BRIDGE || path.join(ROOT, 'bridge', 'codetor-bridge.mjs');
@@ -118,23 +119,31 @@ async function cmdReap(pid, port) {
   const cur = readJson(F.bridge, null); if (cur && cur.pid === pid) return; // in use again
   if (pidAlive(pid) && await health(port)) { try { process.kill(pid); } catch { /* already gone */ } }
 }
-async function bridgeStart({ name, upstream, port, model, key, token, fixedPort = false }) {
+// One router for everything: Claude Code keeps the same local address and its own /login credential, and the route file decides where a request goes.
+// A switch rewrites only that file, so nothing changes on Claude Code's side and the conversation stays the same one, with no forked copy.
+const portFree = (port) => new Promise((ok) => { const t = net.createServer(); t.once('error', () => ok(false)); t.once('listening', () => t.close(() => ok(true))); t.listen(port, '127.0.0.1'); });
+const routerUrl = (b) => `http://127.0.0.1:${b.port}/r/${b.secret}`;
+async function routerStart({ port, secret, fixedPort = false } = {}) {
   if (!fs.existsSync(BRIDGE_JS)) die('Bridge file not found (codetor-bridge.mjs).');
+  const cur = readJson(F.bridge, null);
+  if (cur?.router && pidAlive(cur.pid) && await health(cur.port)) return cur;
   fs.mkdirSync(DATA, { recursive: true, mode: 0o700 });
-  token = token || crypto.randomBytes(16).toString('hex');
-  // another bridge (e.g. left over from a different config folder) may already answer on this port: never reuse it, its token is not ours
-  if (await health(port)) {
-    if (fixedPort) die(`Port ${port} is already used by another bridge. Run: off, then pick the provider again.`);
-    let free = 0; for (let q = port + 1; q <= port + 30 && !free; q++) if (!(await health(q))) free = q;
-    if (!free) die(`No free port near ${port} for the bridge.`); port = free;
+  port = port || cur?.port || Number(process.env.CONNECT_ROUTER_PORT || 18741); secret = secret || (cur?.router && cur.secret) || crypto.randomBytes(16).toString('hex');
+  // something else may already answer on this port: never reuse it, its secret is not ours
+  if (!(await portFree(port))) {
+    if (fixedPort) die(`Port ${port} is already used by another program. Run: off, then pick the provider again.`);
+    let free = 0; for (let q = port + 1; q <= port + 30 && !free; q++) if (await portFree(q)) free = q;
+    if (!free) die(`No free port near ${port} for the router.`); port = free;
   }
   const out = fs.openSync(F.log, 'a', 0o600);
-  const child = spawn(process.execPath, [BRIDGE_JS], { detached: true, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, BRIDGE_PORT: String(port), BRIDGE_TOKEN: token, BRIDGE_UPSTREAM: upstream, BRIDGE_KEY: key, BRIDGE_DEFAULT_MODEL: model, BRIDGE_PIN: '1' } });
+  const child = spawn(process.execPath, [BRIDGE_JS], { detached: true, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, BRIDGE_PORT: String(port), BRIDGE_ROUTE: F.route, BRIDGE_SECRET: secret } });
   child.unref();
-  for (let i = 0; i < 50; i++) { if (await health(port) && pidAlive(child.pid)) break; if (i === 49) { try { process.kill(child.pid); } catch { /* */ } die(`Bridge did not start (port ${port} may be busy). Log: ${F.log}`); } await sleep(200); }
-  writeJson(F.bridge, { name, upstream, port, model, token, pid: child.pid });
-  return { token, port };
+  for (let i = 0; i < 50; i++) { if (await health(port) && pidAlive(child.pid)) break; if (i === 49) { try { process.kill(child.pid); } catch { /* */ } die(`Router did not start (port ${port} may be busy). Log: ${F.log}`); } await sleep(200); }
+  const b = { router: true, port, secret, pid: child.pid }; writeJson(F.bridge, b);
+  return b;
 }
+const fallbackKey = () => (readJson(F.opts, {}).fallback ? getKey('Anthropic (your own API key)') : '');
+const LOGIN_NAME = 'Claude (your own login)';
 
 // ---------- hidden input (terminal) ----------
 async function readSecret(prompt) {
@@ -189,6 +198,33 @@ function scrubFiles() {
   }
   return fixed;
 }
+// Tool ids written before 0.6.5 carried Gemini's raw base64 signature (+ / =), and Anthropic rejects a whole conversation for one such id.
+// They are neutralised in place, byte for byte the same length, so a transcript that is still being appended to stays intact.
+// '__tsig__x0_...' tells the bridge "no usable signature here".
+function repairFiles() {
+  const MARK = Buffer.from('__tsig__'); let fixed = 0;
+  const idChar = (c) => (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 45;
+  const b64Char = (c) => c === 43 || c === 47 || c === 61;
+  for (const f of walkFiles(path.join(CFG_DIR, 'projects'))) {
+    let buf; try { buf = fs.readFileSync(f); } catch { continue; }
+    const hits = []; let i = buf.indexOf(MARK);
+    while (i >= 0) {
+      const s = i + MARK.length; let e = s; let bad = false;
+      while (e < buf.length && (idChar(buf[e]) || b64Char(buf[e]))) { if (b64Char(buf[e])) bad = true; e++; }
+      if (bad && e - s >= 3) hits.push([s, e]);
+      i = buf.indexOf(MARK, e);
+    }
+    if (!hits.length) continue;
+    let fd; try {
+      fd = fs.openSync(f, 'r+');
+      for (const [s, e] of hits) { const part = Buffer.from(buf.subarray(s, e)); for (let k = 0; k < part.length; k++) if (b64Char(part[k])) part[k] = 95; part.write('x0_', 0, 'latin1'); fs.writeSync(fd, part, 0, part.length, s); }
+      fixed += hits.length;
+    } catch { /* locked: next time */ } finally { if (fd !== undefined) fs.closeSync(fd); }
+  }
+  return fixed;
+}
+const REPAIR_NOTE = 'If an open conversation still answers "tool_use.id: String should match pattern", close it and reopen it with: claude --resume';
+function cmdRepair() { const n = repairFiles(); console.log(n ? `Repaired ${n} old tool id(s). ${REPAIR_NOTE}` : 'Nothing to repair.'); }
 async function cmdScrub(delaySec) { if (delaySec) { await sleep(Number(delaySec) * 1000); scrubFiles(); await sleep(20000); } const n = scrubFiles(); if (process.stdout.isTTY || delaySec === undefined) console.log(`Scrubbed: ${n} place(s)`); }
 function scrubSoon() { try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'scrub', '4'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } }
 async function cmdHookKey() { // stdin: Claude Code hook JSON ({prompt: "..."}). Unrelated prompts are left alone.
@@ -261,11 +297,19 @@ async function cmdKeys() {
   if (!n) console.log('No keys saved yet.');
 }
 
+// Model ids a bridged provider serves to the stored key right now (cached for six hours); null when unknown.
+const LIVE_TTL = 6 * 3600 * 1000;
+async function liveIds(p) {
+  const up = p?.bridge?.upstream; const key = up && keyOf(p, p.name); if (!key || process.env.CONNECT_NO_FETCH) return null;
+  const all = readJson(F.live, {}); const c = all[p.name]; if (c && Date.now() - c.ts < LIVE_TTL) return new Set(c.ids);
+  try { const ids = await listModelsUp(up, key); if (!ids.length) return c ? new Set(c.ids) : null; all[p.name] = { ts: Date.now(), ids }; writeJson(F.live, all); return new Set(ids); } catch { return c ? new Set(c.ids) : null; }
+}
+
 async function cmdModels(q, ...more) {
   await ensureCatalog();
   const p = findPreset(q); if (!p) die('No such provider.');
   const showAll = more.includes('--all'); const query = more.filter((a) => !a.startsWith('--')).join(' ');
-  const ml = modelList(p, { all: showAll });
+  const ml = modelList(p, { all: showAll, live: await liveIds(p) });
   const def = p.model || (ml ? defaultModel(ml.rows) : '');
   if (def) console.log(`RECOMMENDED: ${def}`);
   if (ml && ml.rows.length) { // catalogue data: no key needed, free models first (like OpenCode's picker)
@@ -286,62 +330,82 @@ async function cmdModels(q, ...more) {
 const isOwnClaude = (q) => /^(claude|subscription|account|login|default|standard)\b/i.test(String(q || '').trim());
 async function cmdUse(args) {
   const q = args[0]; if (!q) die('Usage: use <provider> [model] [--url URL | --openai URL]');
-  // "Claude" = the user's own Claude account (/login). No key needed: we just restore the provider settings.
-  if (isOwnClaude(q)) { await cmdOff(); if (args[1]) console.log(`Note: to pick a model, type /model in Claude Code (requested: ${args[1]}).`); return; }
   let model = '', urlArg = '', openai = '';
   for (let i = 1; i < args.length; i++) { if (args[i] === '--url') urlArg = args[++i] || ''; else if (args[i] === '--openai') openai = args[++i] || ''; else model = args[i]; }
-  const p = findPreset(q); const name = p ? p.name : q;
-  let url = urlArg || (p?.base_url ?? ''); const auth = p?.auth || 'bearer'; model = model || p?.model || (p && modelList(p) ? defaultModel(modelList(p).rows) : '');
-  const extra = { ...(p ? p.env || {} : ADVISOR_OFF) };
-  let bridge = p?.bridge ? { upstream: p.bridge.upstream, port: p.bridge.port || 18741 } : null;
-  if (openai) bridge = { upstream: openai, port: 18741 };
-  if (!url && auth !== 'api_key' && !bridge) die('A URL is required: --url https://... (Anthropic format) or --openai https://... (OpenAI format)');
-  const key = keyOf(p, name); if (!key) die(`NO_KEY: no key for ${name}. The user must enter it: run pending "${name}", then the user types /connect-key <key>`);
-  if (bridge && !model) die(`A model name is required: use "${name}" <model>`);
-  let useKey = key, baseUrl = url, useAuth = auth;
-  if (baseUrl && !bridge && !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost))/.test(baseUrl)) die('The URL must start with https://.');
-  // the working setup stays untouched until the new one has passed its check
-  const old = readJson(F.bridge, null);
-  if (bridge) { const st = await bridgeStart({ name, ...bridge, model, key }); useKey = st.token; bridge.port = st.port; baseUrl = `http://127.0.0.1:${bridge.port}`; useAuth = 'bearer'; }
-  const r = await probe(baseUrl || 'https://api.anthropic.com', useKey, model || 'claude-sonnet-4-5', useAuth);
-  if (r.status !== 200) {
-    if (bridge) { await bridgeStop(); if (old) writeJson(F.bridge, old); }
-    die(`Check failed: HTTP ${r.status} ${r.body}\nNothing was written.`);
+  let route, name, extra = {}, probeModel = '';
+  if (isOwnClaude(q)) { // the user's own Claude account (/login): no key, requests pass through untouched
+    name = LOGIN_NAME; route = { kind: 'login', name, fallbackKey: fallbackKey() };
+  } else {
+    const p = findPreset(q); name = p ? p.name : q;
+    const url = urlArg || (p?.base_url ?? ''); const auth = p?.auth || 'bearer'; model = model || p?.model || (p && modelList(p) ? defaultModel(modelList(p).rows) : '');
+    const upstream = openai || p?.bridge?.upstream || '';
+    if (!url && auth !== 'api_key' && !upstream) die('A URL is required: --url https://... (Anthropic format) or --openai https://... (OpenAI format)');
+    const key = keyOf(p, name); if (!key) die(`NO_KEY: no key for ${name}. The user must enter it: run pending "${name}", then the user types /connect-key <key>`);
+    if (upstream && !model) die(`A model name is required: use "${name}" <model>`);
+    if (url && !upstream && !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost))/.test(url)) die('The URL must start with https://.');
+    route = upstream ? { kind: 'openai', name, upstream, key, model } : { kind: 'anthropic', name, upstream: url || 'https://api.anthropic.com', key, auth, model, small: p?.small_model || '' };
+    // Anthropic itself with an API key: the Claude model stays the one chosen with /model (the catalogue model is used for the check only)
+    if (route.upstream === 'https://api.anthropic.com') { probeModel = model; route.model = ''; }
+    // Claude Code sizes its context for a Claude model: a provider with a smaller window gets its own compaction limit
+    const win = p?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW || (p?.models?.[model]?.limit?.context ? String(Math.floor(p.models[model].limit.context * 0.75)) : '');
+    if (win && route.upstream !== 'https://api.anthropic.com') extra.CLAUDE_CODE_AUTO_COMPACT_WINDOW = win;
   }
-  if (!bridge) try { fs.unlinkSync(F.bridge); } catch { /* not present */ }
-  // a provider's role map (opus/sonnet/haiku/subagent) follows the model the user picked
-  if (p?.model && model !== p.model) for (const k of Object.keys(extra)) if (/_MODEL$/.test(k)) extra[k] = model;
+  // the working route stays in place until the new one has passed its check
+  const legacy = readJson(F.bridge, null); const oldRoute = readJson(F.route, null);
+  const b = await routerStart();
+  if (route.kind !== 'login') {
+    writeJson(F.route, route);
+    const r = await probe(routerUrl(b), 'local', route.model || probeModel || 'claude-haiku-4-5', 'bearer');
+    if (r.status !== 200) { if (oldRoute) writeJson(F.route, oldRoute); else try { fs.unlinkSync(F.route); } catch { /* */ } if (!readJson(F.state, null)) await bridgeStop(); die(`Check failed: HTTP ${r.status} ${scrub(r.body, route.key)}\nNothing was changed.`); }
+  } else writeJson(F.route, route);
   // behind a proxy Claude Code would send even 127.0.0.1 through it: exempt this computer
-  if (hasProxy() && /^http:\/\/(127\.0\.0\.1|localhost)/.test(baseUrl)) { extra.NO_PROXY = localNoProxy(); extra.no_proxy = extra.NO_PROXY; }
-  applySettings({ name, url: baseUrl, key: useKey, auth: useAuth, model, small: p?.small_model, extra });
-  retireBridge(old);
-  if (model) recordRecent(name, model);
-  console.log(`OK: ${name}${model ? ` (model: ${model})` : ''} — check passed. The conversation can continue in the same window.`);
-  if (bridge) console.log(`Bridge running (127.0.0.1:${bridge.port} → ${host(bridge.upstream)}). If it stops: ensure`);
-  console.log('To go back: off');
+  if (hasProxy()) { extra.NO_PROXY = localNoProxy(); extra.no_proxy = extra.NO_PROXY; }
+  applySettings({ name, url: routerUrl(b), key: null, auth: 'bearer', model: null, small: null, extra });
+  if (legacy && !legacy.router) retireBridge(legacy);
+  if (route.model) recordRecent(name, route.model);
+  if (route.kind === 'login') { console.log(`OK: ${name}. The conversation continues in the same window.${route.fallbackKey ? ' When the plan limit is reached, the stored Anthropic API key takes over.' : ''}`); if (model) console.log(`Note: to pick a Claude model, type /model in Claude Code (requested: ${model}).`); }
+  else console.log(`OK: ${name}${route.model ? ` (model: ${route.model})` : ''} — check passed. The conversation continues in the same window.`);
+  if (probeModel !== '' || route.upstream === 'https://api.anthropic.com') console.log('The Claude model is the one picked with /model; usage is billed to your API key.');
+  console.log('Full reset to plain Claude Code: off');
 }
 
 async function cmdOff() {
   const old = readJson(F.bridge, null); const had = restoreSettings();
   try { fs.unlinkSync(F.bridge); } catch { /* not present */ }
+  try { fs.unlinkSync(F.route); } catch { /* not present */ }
   retireBridge(old);
+  let fixed = 0; try { fixed = repairFiles(); } catch { /* silent */ }
   console.log(had ? 'Restored: Claude Code works with Anthropic again.' : 'Already in default mode.');
+  if (fixed) console.log(`Repaired ${fixed} old tool id(s) left by an earlier version. ${REPAIR_NOTE}`);
+}
+
+// When the own-login plan limit is reached (HTTP 429), the same request is sent once more with the stored Anthropic API key. Off unless switched on.
+function cmdFallback(arg) {
+  const o = readJson(F.opts, {});
+  if (arg === 'on' || arg === 'off') {
+    if (arg === 'on' && !getKey('Anthropic (your own API key)')) die('NO_KEY: store an Anthropic API key first (pick "Anthropic (your own API key)" in /connect).');
+    o.fallback = arg === 'on'; writeJson(F.opts, o);
+    const r = readJson(F.route, null); if (r?.kind === 'login') writeJson(F.route, { ...r, fallbackKey: fallbackKey() });
+  }
+  console.log(`Fallback to the Anthropic API key when the plan limit is reached: ${o.fallback ? 'ON (API usage is billed to your key)' : 'off'}`);
 }
 
 async function cmdStatus() {
-  const st = readJson(F.state, null); const e = readJson(SETTINGS, {}).env || {};
-  if (!st) console.log('Active: Anthropic (default). No provider configured.');
-  else { console.log(`Active: ${st.name}`); console.log(`  url  : ${e.ANTHROPIC_BASE_URL || 'api.anthropic.com (default)'}`); console.log(`  model: ${e.ANTHROPIC_MODEL || '(Claude Code default)'}`); console.log(`  key  : ${e.ANTHROPIC_AUTH_TOKEN || e.ANTHROPIC_API_KEY ? 'set (not shown)' : 'NONE'}`); }
-  const b = readJson(F.bridge, null); if (b) console.log(`  bridge: ${await bridgeAlive() ? `running (port ${b.port}, ${b.name})` : 'STOPPED → ensure'}`);
+  const st = readJson(F.state, null); const r = readJson(F.route, null);
+  if (!st) return console.log('Active: plain Claude Code (your own login). No provider configured.');
+  console.log(`Active: ${st.name}`);
+  if (r?.kind === 'login') console.log(`  goes to: Anthropic with your own login${r.fallbackKey ? ' (API key takes over at the plan limit)' : ''}`);
+  else if (r) { console.log(`  goes to: ${host(r.upstream)}`); console.log(`  model  : ${r.model || '(the Claude model picked with /model)'}`); }
+  const b = readJson(F.bridge, null); if (b) console.log(`  router : ${await bridgeAlive() ? `running (port ${b.port})` : 'STOPPED → ensure'}`);
 }
 
-async function cmdEnsure() {
-  const b = readJson(F.bridge, null); if (!b) return; // no bridge in use: silent
+async function cmdEnsure(quiet = false) {
+  const b = readJson(F.bridge, null); if (!b || !readJson(F.state, null)) return; // nothing routed: silent
+  if (!b.router) return; // state left by a version before the router: the next /connect choice replaces it
   if (await bridgeAlive()) return;
-  const key = keyOf(findPreset(b.name), b.name); if (!key) die(`NO_KEY: ${b.name}`);
   try { fs.unlinkSync(F.bridge); } catch { /* */ }
-  await bridgeStart({ name: b.name, upstream: b.upstream, port: b.port, model: b.model, key, token: b.token, fixedPort: true });
-  console.log(`Bridge restored (port ${b.port}).`);
+  await routerStart({ port: b.port, secret: b.secret, fixedPort: true });
+  if (!quiet) console.log(`Router restored (port ${b.port}).`);
 }
 
 // A plugin command is registered as /connect:connect. For a bare /connect we write an ordinary user-level command file.
@@ -360,7 +424,16 @@ function setupOne(name, quiet) {
   fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.writeFileSync(dest, body);
   if (!quiet) console.log(`Written: ${dest} (bare /connect)`);
 }
-async function cmdStartup() { try { cleanBlanks(); } catch { /* silent */ } try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } await cmdEnsure().catch(() => {}); }
+const WELCOME = 'connect is installed. Type /connect to pick a model provider (GPT, Gemini, DeepSeek, your own Anthropic key and more). The conversation stays the same when you switch. Back to your own Claude at any time: /connect claude. Undo everything: /connect off.';
+// A setup written by a version before the router pointed Claude Code straight at a provider: move it onto the router, or back to plain Claude Code.
+function migrateLegacy() {
+  const st = readJson(F.state, null); const b = readJson(F.bridge, null); if (!st || b?.router) return;
+  const self = fileURLToPath(import.meta.url); const model = b?.model || readJson(SETTINGS, {}).env?.ANTHROPIC_MODEL || '';
+  const r = spawnSync(process.execPath, [self, 'use', st.name, ...(model ? [model] : [])], { stdio: 'ignore', timeout: 60000 });
+  if (r.status !== 0) spawnSync(process.execPath, [self, 'off'], { stdio: 'ignore', timeout: 30000 });
+}
+function welcomeOnce() { const o = readJson(F.opts, {}); if (o.welcomed) return; writeJson(F.opts, { ...o, welcomed: true }); console.log(JSON.stringify({ systemMessage: WELCOME })); }
+async function cmdStartup() { try { cleanBlanks(); } catch { /* silent */ } try { repairFiles(); } catch { /* silent */ } try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } try { migrateLegacy(); } catch { /* silent */ } await cmdEnsure(true).then(() => {}, () => {}); try { welcomeOnce(); } catch { /* silent */ } }
 
 // Machine-readable data for the in-terminal /connect dialog (the mod in mod/connect-ui.tsx).
 async function cmdJson(what, q) {
@@ -374,11 +447,14 @@ async function cmdJson(what, q) {
   if (what === 'providers') {
     const keys = readJson(F.keys, {}); const st = readJson(F.state, {});
     const out = providers().map((x, i) => ({ n: i + 1, name: x.name, id: x.id || '', popular: x._rank < 100, hasKey: !!(keys[x.name] || envKey(x)), free: !!(x.freeCount || /free/i.test(x.tier || '')), tested: /^works/.test(x.status || ''), active: st.name === x.name }));
-    return console.log(JSON.stringify({ active: st.name || '', partial, providers: out }));
+    const rt = readJson(F.route, null); const routed = !!(st.name && readJson(F.bridge, null)?.router);
+    const recent = (readJson(F.recent, { recent: [] }).recent || []).filter((x) => keys[x.provider]).slice(0, 3);
+    return console.log(JSON.stringify({ active: st.name || '', model: rt?.model || '', own: !st.name || rt?.kind === 'login', routed, recent, canFallback: !!keys['Anthropic (your own API key)'], fallback: !!readJson(F.opts, {}).fallback, partial, providers: out }));
   }
   if (what === 'models') {
     const p = findPreset(q); if (!p) die('No such provider.');
-    const ml = modelList(p); const def = p.model || (ml ? defaultModel(ml.rows) : '');
+    const ml = modelList(p, { live: await liveIds(p) }); const def = p.model || (ml ? defaultModel(ml.rows) : '');
+    if (p.auth === 'api_key' && !p.base_url && !p.bridge) return console.log(JSON.stringify({ provider: p.name, def: '', hasKey: !!keyOf(p, p.name), rows: [] }));
     const rows = ml ? ml.rows.map((r) => ({ id: r.id, name: r.name, free: r.free, ctx: r.ctx })) : [];
     return console.log(JSON.stringify({ provider: p.name, def, hasKey: !!keyOf(p, p.name), rows }));
   }
@@ -386,7 +462,7 @@ async function cmdJson(what, q) {
 }
 
 const HELP = `connect — point Claude Code at another model/provider (in Claude Code: /connect)
-  json providers | json models <p> | list [free|all] | search <text> | recent | refresh | keys | forget <p|all> | models <p> [text] [--all] | pending <p> | key <p> | scrub | use <p> [model] [--url U|--openai U] | status | ensure | off`;
+  json providers | json models <p> | list [free|all] | search <text> | recent | refresh | keys | forget <p|all> | models <p> [text] [--all] | pending <p> | key <p> | scrub | repair | use <p> [model] [--url U|--openai U] | status | ensure | fallback [on|off] | off`;
 
 const [cmd, ...rest] = process.argv.slice(2);
 try {
@@ -404,6 +480,7 @@ try {
     case 'pending': cmdPending(rest[0], rest[1]); break;
     case 'hook-key': await cmdHookKey(); break;
     case 'scrub': await cmdScrub(rest[0]); break;
+    case 'repair': cmdRepair(); break;
     case 'status': await cmdStatus(); break;
     case 'settle': await sleep(3500); break; // how long an open window needs to pick up new settings
     case 'reap': await cmdReap(Number(rest[0]), Number(rest[1])); break;
@@ -411,6 +488,7 @@ try {
     case 'startup': await cmdStartup(); break;
     case 'setup-command': cmdSetupCommand(false); break;
     case 'off': await cmdOff(); break;
+    case 'fallback': cmdFallback(rest[0]); break;
     default: console.log(HELP); process.exitCode = cmd && cmd !== 'help' && cmd !== '--help' ? 1 : 0;
   }
 } catch (e) { die(`Error: ${scrub(e.message)}`); }

@@ -6,6 +6,12 @@ export type DialogState = {
   query: string;
   providers: Provider[];
   active: string;
+  model: string;
+  own: boolean;
+  routed: boolean;
+  recent: { provider: string; model: string }[];
+  canFallback: boolean;
+  fallback: boolean;
   provider: string;
   models: ModelRow[];
   def: string;

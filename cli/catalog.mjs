@@ -61,12 +61,13 @@ export function deriveProviders(cat, presets) {
   return [...out, ...rest];
 }
 
-// Model list of one provider: deprecated hidden, models without tool calling hidden (Claude Code needs tools), free first, then by name.
-export function modelList(e, { all = false } = {}) {
+// Model list of one provider: deprecated hidden (unless still served), models without tool calling hidden (Claude Code needs tools), free first, then by name.
+// `live` = ids the provider serves to this key right now: a model the catalogue calls deprecated is still listed when it is in there.
+export function modelList(e, { all = false, live = null } = {}) {
   if (!e?.models) return null;
   const rows = []; let hidden = 0;
   for (const m of Object.values(e.models)) {
-    if (m.status === 'deprecated') continue;
+    if (m.status === 'deprecated' && !live?.has(m.id)) continue;
     if (!all && !m.tool_call) { hidden++; continue; }
     rows.push({ id: m.id, name: m.name || m.id, free: isFreeModel(m), tools: !!m.tool_call, ctx: m.limit?.context || 0 });
   }

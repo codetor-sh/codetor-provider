@@ -87,7 +87,9 @@ test('a provider with a saved key skips the key field; off and status run withou
   expect(await ui.find({ type: 'Input', key: 'msearch' })).toBeTruthy()
   await ui.unmount()
 
-  expect((await $.command.run({ command: 'connect', args: 'off' })).text).toMatch(/your own Claude account/)
+  expect((await $.command.run({ command: 'connect', args: 'off' })).text).toMatch(/switched off: plain Claude Code/)
+  expect((await $.command.run({ command: 'connect', args: 'claude' })).text).toMatch(/your own Claude account/)
+  expect(calls).toContain('use claude')
   expect((await $.command.run({ command: 'connect', args: 'status' })).text).toMatch(/Mode/)
   expect(calls).toContain('off')
 })
@@ -99,11 +101,30 @@ test('choosing Claude asks for no key and returns to the own account', async ($,
   on('ui.log', (_, e: any) => { logs.push(e.text); return { value: undefined } })
   await $.command.run({ command: 'connect' })
   const ui = await $.ui.mount(PANE('terminal')); await ui.press({ key: 'p:claude' }); await ui.unmount()
-  expect(calls).toEqual(['json providers', 'off', 'settle'])
+  expect(calls).toEqual(['json providers', 'use claude', 'settle'])
   expect(logs.join()).toMatch(/your own Claude account/)
 })
 
 test('a computer without Node gets install instructions, not a crash', async ($, on) => {
   on('process.run', () => ({ deny: 'spawn node ENOENT' }))
   expect((await $.command.run({ command: 'connect' })).text).toMatch(/needs Node.js/)
+})
+
+test('behind the router: the current model is shown, a recent model switches in one step with no wait, the limit fallback toggles', async ($, on) => {
+  const calls: string[] = []; const logs: string[] = []
+  const state = { ...PROVIDERS, active: 'DeepSeek', model: 'deepseek-flash', own: false, routed: true, canFallback: true, fallback: false, recent: [{ provider: 'DeepSeek', model: 'deepseek-flash' }, { provider: 'Gemini (Google)', model: 'gemini-flash-latest' }] }
+  on('process.run', (_, e: any) => { const a = e.argv.slice(2).join(' '); calls.push(a); return { value: { exitCode: 0, stdout: a === 'json providers' ? JSON.stringify(state) : 'OK', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  on('ui.open', () => ({ value: { isPlaced: true } })); on('ui.focus', () => ({ value: undefined })); on('ui.close', () => ({ value: undefined }))
+  on('ui.log', (_, e: any) => { logs.push(e.text); return { value: undefined } })
+  await $.command.run({ command: 'connect' })
+  const ui = await $.ui.mount(PANE('terminal'))
+  expect(await ui.find({ type: 'Text', text: /DeepSeek · deepseek-flash/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Button', key: 'r:DeepSeek:deepseek-flash' })).toBeUndefined() // the active one is not offered again
+  await ui.press({ key: 'o:fallback' })
+  expect(calls.at(-1)).toBe('fallback on')
+  await ui.press({ key: 'r:Gemini (Google):gemini-flash-latest' })
+  await ui.unmount()
+  expect(calls.slice(-1)).toEqual(['use Gemini (Google) gemini-flash-latest'])
+  expect(calls).not.toContain('settle')
+  expect(logs.join()).toMatch(/Now using Gemini \(Google\) · gemini-flash-latest\. Same conversation/)
 })

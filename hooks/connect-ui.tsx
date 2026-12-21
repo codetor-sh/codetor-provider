@@ -9,7 +9,7 @@ import type { DialogState, ModelRow, Provider } from '../types'
 
 const PANE = 'connect'
 const LIST_ROWS = 12
-const EMPTY: DialogState = { screen: 'providers', query: '', providers: [], active: '', provider: '', models: [], def: '', note: '' }
+const EMPTY: DialogState = { screen: 'providers', query: '', providers: [], active: '', model: '', own: true, routed: false, recent: [], canFallback: false, fallback: false, provider: '', models: [], def: '', note: '' }
 const dialog = atom({ plugin: 'connect', key: 'dialog' } as const, EMPTY, { shape: 'dialog-1' })
 
 const score = (text: string, q: string) => {
@@ -58,8 +58,8 @@ async function openDialog($: any, preselect?: string) {
   const r = await cli($, ['json', 'providers'])
   if (!r.ok) return { text: r.out, isTextDisplayOnly: true as const }
   const j = JSON.parse(r.out)
-  await set($, { ...EMPTY, providers: j.providers, active: j.active })
-  const opened = await $.ui.open({ id: PANE, title: 'Connect a provider', focus: true, closeOnEscape: true, holdToasts: true, rows: LIST_ROWS + 9 })
+  await set($, { ...EMPTY, providers: j.providers, active: j.active || '', model: j.model || '', own: j.own !== false, routed: !!j.routed, recent: j.recent || [], canFallback: !!j.canFallback, fallback: !!j.fallback })
+  const opened = await $.ui.open({ id: PANE, title: 'Connect a provider', focus: true, closeOnEscape: true, holdToasts: true, rows: LIST_ROWS + 15 })
   if (!opened.isPlaced) return { text: `The dialog could not open here (${opened.reason}). Type /connect with a provider name instead.`, isTextDisplayOnly: true as const }
   if (preselect) {
     const p = (j.providers as Provider[]).find(x => score(x.name, preselect) >= 2 || x.id === preselect)
@@ -107,23 +107,31 @@ async function connect($: any, name: string, model: string) {
     }
     return show($, { screen: 'models', note: explain(r.out) }, 'msearch')
   }
-  await set($, { note: 'Switching…' })
-  await cli($, ['settle'])
-  return finish($, `Now using ${name}${model ? ` · ${model}` : ''}. Back to your own Claude: /connect off`)
+  // already behind the router: the switch is instant; the very first switch waits for Claude Code to pick up the address
+  if (!(await read($, dialog)).routed) { await set($, { note: 'Switching…' }); await cli($, ['settle']) }
+  return finish($, `Now using ${name}${model ? ` · ${model}` : ''}. Same conversation. Back to your own Claude: /connect claude`)
 }
 
 async function ownClaude($: any) {
   await set($, { screen: 'busy', provider: '', note: 'Switching to your own Claude account…' })
-  const r = await cli($, ['off'])
-  if (r.ok) await cli($, ['settle'])
-  return finish($, r.ok ? 'Now using your own Claude account (/login).' : r.out)
+  const routed = (await read($, dialog)).routed
+  const r = await cli($, ['use', 'claude'])
+  if (r.ok && !routed) await cli($, ['settle'])
+  return finish($, r.ok ? 'Now using your own Claude account (/login). Same conversation.' : r.out)
+}
+async function toggleFallback($: any) {
+  const s = await read($, dialog)
+  const r = await cli($, ['fallback', s.fallback ? 'off' : 'on'])
+  return set($, r.ok ? { fallback: !s.fallback, note: '' } : { note: r.out.split('\n')[0] })
 }
 
 async function handle($: any, e: any, next: any) {
   const args = String(e.args || '').trim()
   if (/^(off|claude|status)$/i.test(args)) {
-    const r = await cli($, args.toLowerCase() === 'status' ? ['status'] : ['off'])
-    return { text: r.ok && args.toLowerCase() !== 'status' ? 'Now using your own Claude account (/login).' : r.out, isTextDisplayOnly: true as const }
+    const a = args.toLowerCase()
+    const r = await cli($, a === 'claude' ? ['use', 'claude'] : [a])
+    const text = !r.ok || a === 'status' ? r.out : a === 'off' ? 'connect is switched off: plain Claude Code with your own account (/login).' : 'Now using your own Claude account (/login). Same conversation.'
+    return { text, isTextDisplayOnly: true as const }
   }
   if (args && /\s/.test(args)) return next(e) // "forget x", "<provider> <model>" and other forms keep the text flow
   return openDialog($, args || undefined)
@@ -209,18 +217,25 @@ export const register: Register = on => {
       </Button>
     )
     const showClaude = score('claude your own account login', s.query) > 0
+    const now = s.own ? 'Claude · your own account' : `${s.active}${s.model ? ` · ${s.model}` : ''}`
+    const recent = s.query ? [] : s.recent.filter(r => !(r.provider === s.active && r.model === s.model))
     return (
       <Box flexDirection="column" paddingX={2}>
         {head('Connect a provider')}
+        <Text dimColor>Now: <Text color="success">{now}</Text></Text>
         <Input key="search" placeholder="Search" autoFocus onInput={(v: string) => set($, { query: v })} onSubmit={() => { const first = popular[0] || other[0]; if (first) choose($, first) }} />
         {note}
-        {showClaude && <Button key="p:claude" plain onPress={() => ownClaude($)}>Claude <Text dimColor>your own account (/login), no key</Text>{s.active ? '' : <Text color="success"> ● active</Text>}</Button>}
+        {showClaude && <Button key="p:claude" plain onPress={() => ownClaude($)}>Claude <Text dimColor>your own account (/login), no key</Text>{s.own ? <Text color="success"> ● active</Text> : ''}</Button>}
+        {showClaude && s.canFallback && <Button key="o:fallback" plain onPress={() => toggleFallback($)}>  At the plan limit use my Anthropic API key <Text color={s.fallback ? 'success' : undefined} dimColor={!s.fallback}>{s.fallback ? '[on]' : '[off]'}</Text></Button>}
+        {recent.length > 0 && <Text dimColor>Recent</Text>}
+        {recent.map(r => <Button key={`r:${r.provider}:${r.model}`} plain onPress={() => connect($, r.provider, r.model)}>{r.model} <Text dimColor>{r.provider}</Text></Button>)}
         {popular.length > 0 && <Text dimColor>Popular</Text>}
         {popular.map(row)}
         {other.length > 0 && room > 0 && <Text dimColor>Other ({other.length})</Text>}
         {other.slice(0, room).map(row)}
         {hits.length === 0 && <Text dimColor>No provider matches "{s.query}".</Text>}
         <Text dimColor>type to search {s.providers.length} providers · ↑↓ move · enter select · esc close</Text>
+        <Text dimColor>Switching keeps this conversation. /connect off removes every change.</Text>
       </Box>
     )
   })

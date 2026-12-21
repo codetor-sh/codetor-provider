@@ -4,17 +4,30 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const REAL_KEY = 'REAL-UPSTREAM-KEY-999', LOCAL = 'local-token-abc';
-let last = null, mode = 'text';
+let last = null, mode = 'text'; const paths = [];
 
 const upstream = http.createServer((req, res) => {
   const chunks = []; req.on('data', (c) => chunks.push(c));
   req.on('end', () => {
     if (req.url === '/v1/models') { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ data: [{ id: 'models/gem-1' }, { id: 'plain-2' }] })); }
-    const body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); last = { body, auth: req.headers.authorization };
+    const body = JSON.parse(Buffer.concat(chunks).toString() || '{}'); last = { body, auth: req.headers.authorization, headers: req.headers, url: req.url };
+    if (mode === 'limit' && !req.headers['x-api-key']) { res.statusCode = 429; return res.end(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'limit' } })); }
     if (mode === 'error') { res.statusCode = 401; return res.end(`bad key ${REAL_KEY}`); }
+    if (mode === 'responses') { // a model that refuses /chat/completions and wants /v1/responses
+      paths.push(req.url);
+      if (req.url === '/v1/chat/completions') { res.statusCode = 404; return res.end(JSON.stringify({ error: { message: 'This model is not supported in the v1/chat/completions endpoint. Use the v1/responses endpoint instead.' } })); }
+      if (!body.stream) { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ id: 'resp_1', output: [{ type: 'reasoning' }, { type: 'message', content: [{ type: 'output_text', text: 'Hi' }] }, { type: 'function_call', call_id: 'call_r1', name: 'Read', arguments: '{"path":"a.txt"}' }], usage: { input_tokens: 9, output_tokens: 4 } })); }
+      res.setHeader('content-type', 'text/event-stream'); const e = (o) => res.write(`event: ${o.type}\ndata: ${JSON.stringify(o)}\n\n`);
+      e({ type: 'response.output_text.delta', delta: 'Do' }); e({ type: 'response.output_text.delta', delta: 'ne' });
+      e({ type: 'response.output_item.added', item: { type: 'function_call', call_id: 'call_r2', name: 'Bash', arguments: '' } });
+      e({ type: 'response.function_call_arguments.delta', delta: '{"cmd":' }); e({ type: 'response.function_call_arguments.delta', delta: '"ls"}' });
+      e({ type: 'response.completed', response: { usage: { input_tokens: 3, output_tokens: 6 } } }); return res.end();
+    }
     if (!body.stream) {
       res.setHeader('content-type', 'application/json');
       if (mode === 'tool') return res.end(JSON.stringify({ id: 'x', choices: [{ finish_reason: 'stop', message: { content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'Read', arguments: '{"path":"a.txt"}' } }] } }], usage: { prompt_tokens: 5, completion_tokens: 2 } }));
@@ -126,6 +139,59 @@ try {
     assert.equal(last.body.model, 'real-model');
   } finally { pinned.kill(); }
   ok('pin: a leftover model name from the previous provider is replaced by the chosen model');
+  // Responses API: the refusal on /chat/completions is followed once, then the model goes straight to /responses
+  mode = 'responses';
+  const hist = [{ role: 'user', content: 'go' }, { role: 'assistant', content: [{ type: 'text', text: 'ok' }, { type: 'tool_use', id: 'call_old__tsig__x0_ab_cd', name: 'Read', input: { path: 'b' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_old__tsig__x0_ab_cd', content: 'data' }] }];
+  j = await (await call({ model: 'codex-x', max_tokens: 100, system: 'SYS', tools: [{ name: 'Read', description: 'r', input_schema: { type: 'object', properties: {} } }], messages: hist })).json();
+  assert.equal(j.content[0].text, 'Hi'); assert.deepEqual(j.content[1], { type: 'tool_use', id: 'call_r1', name: 'Read', input: { path: 'a.txt' } }); assert.equal(j.stop_reason, 'tool_use'); assert.equal(j.usage.input_tokens, 9);
+  assert.deepEqual(paths, ['/v1/chat/completions', '/v1/responses']);
+  assert.equal(last.body.instructions, 'SYS'); assert.equal(last.body.tools[0].name, 'Read'); assert.equal(last.body.max_output_tokens, 100);
+  assert.deepEqual(last.body.input.map((x) => x.type || x.role), ['user', 'assistant', 'function_call', 'function_call_output']);
+  assert.equal(last.body.input[2].call_id, 'call_old'); assert.equal(last.body.input[3].call_id, 'call_old'); // repaired id: signature part dropped
+  const rev = await sse(await call({ model: 'codex-x', max_tokens: 100, stream: true, messages: [{ role: 'user', content: 'go' }] }));
+  assert.equal(paths.length, 3); assert.equal(paths[2], '/v1/responses');
+  assert.equal(rev.filter((x) => x.data.delta?.type === 'text_delta').map((x) => x.data.delta.text).join(''), 'Done');
+  assert.equal(rev.find((x) => x.data.content_block?.type === 'tool_use').data.content_block.id, 'call_r2');
+  assert.equal(rev.filter((x) => x.data.delta?.type === 'input_json_delta').map((x) => x.data.delta.partial_json).join(''), '{"cmd":"ls"}');
+  const md = rev.find((x) => x.event === 'message_delta').data; assert.equal(md.delta.stop_reason, 'tool_use'); assert.equal(md.usage.output_tokens, 6);
+  ok('Responses API: automatic switch for codex-style models, tools, streaming, repaired ids');
+
+  // router mode: one local address, the route file decides where a request goes; a switch is only a rewrite of that file
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'router-test-')); const RF = path.join(dir, 'route.json'); const RP = PORT + 600; const up = `http://127.0.0.1:${upPort}`;
+    const setRoute = (r) => { fs.writeFileSync(RF, JSON.stringify(r)); const t = new Date(Date.now() + (setRoute.n = (setRoute.n || 0) + 1) * 2000); fs.utimesSync(RF, t, t); };
+    const router = spawn(process.execPath, [path.join(here, '..', 'bridge', 'codetor-bridge.mjs')], { env: { ...process.env, BRIDGE_PORT: String(RP), BRIDGE_ROUTE: RF, BRIDGE_SECRET: 'sec123' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    let rlogs = ''; router.stdout.on('data', (d) => (rlogs += d)); router.stderr.on('data', (d) => (rlogs += d));
+    for (let i = 0; i < 50; i++) { try { if ((await fetch(`http://127.0.0.1:${RP}/health`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 100)); }
+    const rcall = (body, secret = 'sec123') => fetch(`http://127.0.0.1:${RP}/r/${secret}/v1/messages`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer OAUTH-LOGIN-TOKEN', 'anthropic-beta': 'oauth-2025-04-20,other-beta' }, body: JSON.stringify(body) });
+    const msgs = [{ role: 'user', content: 'go' }, { role: 'assistant', content: [{ type: 'thinking', thinking: 't', signature: 's' }, { type: 'tool_use', id: 'call_1__tsig__ab+/c=', name: 'Read', input: {} }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1__tsig__ab+/c=', content: 'x' }] }];
+    try {
+      mode = 'text';
+      assert.equal((await rcall({ model: 'claude-x', messages: msgs }, 'wrong')).status, 401);
+      // own login: credential and body go through as they are, only tool ids are made valid
+      setRoute({ kind: 'login', upstream: up });
+      assert.equal((await rcall({ model: 'claude-x', max_tokens: 5, messages: msgs })).status, 200);
+      assert.equal(last.auth, 'Bearer OAUTH-LOGIN-TOKEN'); assert.equal(last.headers['anthropic-beta'], 'oauth-2025-04-20,other-beta'); assert.equal(last.url, '/v1/messages'); assert.equal(last.body.model, 'claude-x');
+      assert.equal(last.body.messages[1].content[0].type, 'thinking'); assert.equal(last.body.messages[1].content[1].id, 'call_1__tsig__ab__c_'); assert.equal(last.body.messages[2].content[0].tool_use_id, 'call_1__tsig__ab__c_');
+      // Anthropic-format service with a stored key: the login credential never leaves, model pinned, Anthropic-only parts removed
+      setRoute({ kind: 'anthropic', upstream: up, key: REAL_KEY, model: 'ds-model', small: 'ds-small' });
+      assert.equal((await rcall({ model: 'claude-x', max_tokens: 5, context_management: {}, tools: [{ type: 'advisor_20260301', name: 'advisor' }, { name: 'Read', input_schema: { type: 'object' }, cache_control: {} }], messages: msgs })).status, 200);
+      assert.equal(last.auth, `Bearer ${REAL_KEY}`); assert.equal(last.headers['x-api-key'], REAL_KEY); assert.ok(!('anthropic-beta' in last.headers)); assert.ok(!JSON.stringify(last).includes('OAUTH-LOGIN-TOKEN'));
+      assert.equal(last.body.model, 'ds-model'); assert.deepEqual(last.body.tools, [{ name: 'Read', input_schema: { type: 'object' } }]); assert.ok(!('context_management' in last.body)); assert.deepEqual(last.body.messages[1].content.map((b) => b.type), ['tool_use']);
+      await rcall({ model: 'claude-haiku-9', max_tokens: 5, messages: [{ role: 'user', content: 'x' }] }); assert.equal(last.body.model, 'ds-small');
+      // OpenAI-format service through the same address
+      setRoute({ kind: 'openai', upstream: `${up}/v1`, key: REAL_KEY, model: 'gpt-x' });
+      const oj = await (await rcall({ model: 'claude-x', max_tokens: 5, messages: msgs })).json(); assert.equal(oj.content[0].text, 'Salam'); assert.equal(last.url, '/v1/chat/completions'); assert.equal(last.body.model, 'gpt-x'); assert.equal(last.auth, `Bearer ${REAL_KEY}`);
+      // plan limit on the own login: retried once with the stored API key, only when the user switched that on
+      mode = 'limit'; setRoute({ kind: 'login', upstream: up });
+      assert.equal((await rcall({ model: 'claude-x', max_tokens: 5, messages: [{ role: 'user', content: 'x' }] })).status, 429);
+      setRoute({ kind: 'login', upstream: up, fallbackKey: 'sk-ant-FALLBACK' });
+      assert.equal((await rcall({ model: 'claude-x', max_tokens: 5, messages: [{ role: 'user', content: 'x' }] })).status, 200); assert.equal(last.headers['x-api-key'], 'sk-ant-FALLBACK'); assert.equal(last.auth, undefined); assert.equal(last.headers['anthropic-beta'], 'other-beta');
+      assert.ok(!rlogs.includes(REAL_KEY) && !rlogs.includes('OAUTH-LOGIN-TOKEN') && !rlogs.includes('sk-ant-FALLBACK') && !rlogs.includes('sec123'));
+      ok('router: wrong address refused; own login passes through; key routes swap the credential; OpenAI route translates; opt-in fallback at the plan limit; no secret in the log');
+    } finally { router.kill(); mode = 'text'; }
+  }
+
   console.log(`OK: ${n} bridge checks passed`);
 } catch (e) { console.error('ERROR:', e.message); console.error(logs.slice(-600)); process.exitCode = 1; }
 finally { bridge.kill(); upstream.close(); }
