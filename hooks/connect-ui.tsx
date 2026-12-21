@@ -11,7 +11,7 @@ const PANE = 'connect'
 const LIST_ROWS = 12
 const EMPTY: DialogState = { screen: 'providers', query: '', providers: [], active: '', model: '', own: true, routed: false, recent: [], canFallback: false, fallback: false, provider: '', models: [], def: '', note: '' }
 const dialog = atom({ plugin: 'connect', key: 'dialog' } as const, EMPTY, { shape: 'dialog-1' })
-const OWN: Now = { name: '', model: '', own: true }
+const OWN: Now = { name: '', model: '', own: true, update: '' }
 const now = atom({ plugin: 'connect', key: 'now' } as const, OWN)
 
 const score = (text: string, q: string) => {
@@ -42,7 +42,7 @@ async function cli($: any, args: string[], stdin?: string) {
 async function refreshNow($: any) {
   const r = await cli($, ['json', 'now'])
   if (!r.ok) return
-  try { const j = JSON.parse(r.out) as Now; await update($, now, () => ({ name: String(j.name || ''), model: String(j.model || ''), own: j.own !== false })) } catch {}
+  try { const j = JSON.parse(r.out) as Now; await update($, now, () => ({ name: String(j.name || ''), model: String(j.model || ''), own: j.own !== false, update: String(j.update || '') })) } catch {}
 }
 function set($: any, patch: Partial<DialogState>) { return update($, dialog, s => ({ ...s, ...patch })) }
 // A new screen drops the element that held the keys: take the keyboard back and put it on the screen's field.
@@ -137,8 +137,23 @@ async function toggleFallback($: any) {
   return set($, r.ok ? { fallback: !s.fallback, note: '' } : { note: r.out.split('\n')[0] })
 }
 
+// /connect update: the two plugin commands are run here, so the user types nothing in a terminal.
+async function runUpdate($: any) {
+  const say = (text: string) => ({ text, isTextDisplayOnly: true as const })
+  const manual = 'Run this in a terminal, then restart Claude Code:  claude plugin marketplace update codetor && claude plugin update connect@codetor'
+  try {
+    for (const argv of [['claude', 'plugin', 'marketplace', 'update', 'codetor'], ['claude', 'plugin', 'update', 'connect@codetor']]) {
+      const r = await $.process.run(argv, { timeoutMs: 180000 })
+      if (r.exitCode !== 0) return say(`The update did not finish (${String(r.stderr || r.stdout).trim().split('\n').pop()?.slice(0, 160)}). ${manual}`)
+    }
+  } catch { return say(`The update could not be started from here. ${manual}`) }
+  await cli($, ['update-check'])
+  await refreshNow($)
+  return say('connect is updated. Restart Claude Code to use the new version.')
+}
 async function handle($: any, e: any, next: any) {
   const args = String(e.args || '').trim()
+  if (/^update$/i.test(args)) return runUpdate($)
   if (/^(off|claude|status)$/i.test(args)) {
     const a = args.toLowerCase()
     const r = await cli($, a === 'claude' ? ['use', 'claude'] : [a])
@@ -160,13 +175,16 @@ export const register: Register = on => {
   // While another provider answers, a yellow line above the prompt always says which one and which model.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const n = await read($, now)
-    if (e.props.hasSurvey || n.own || !n.name) return next(e)
+    const other = !n.own && !!n.name
+    if (e.props.hasSurvey || (!other && !n.update)) return next(e)
     const { Box, Text } = $.ui.resolve(e) as any
     return (
       <Box gap="sm">
-        <Text color="warning" bold>● {n.model || n.name}</Text>
-        <Text color="warning">{n.model ? n.name : ''}</Text>
-        <Text dimColor>not Claude · /connect claude to go back</Text>
+        {other && <Text color="warning" bold>● {n.model || n.name}</Text>}
+        {other && n.model ? <Text color="warning">{n.name}</Text> : ''}
+        {other && <Text dimColor>not Claude · /connect claude to go back</Text>}
+        {n.update ? <Text color="warning">{other ? '· ' : ''}connect {n.update} is available</Text> : ''}
+        {n.update ? <Text dimColor>type /connect update</Text> : ''}
       </Box>
     )
   })

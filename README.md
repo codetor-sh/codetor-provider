@@ -38,6 +38,7 @@ Prefer to stay inside Claude Code? Type these two lines instead, then restart it
 | Remove every change the plugin made | `/connect off` |
 | Keep working on your API key when your Claude plan limit is reached | `/connect fallback on` |
 | Delete a stored key | `/connect forget <provider>` |
+| Update the plugin | `/connect update` |
 
 Recently used models appear at the top of the picker, so switching back is two key presses.
 
@@ -52,21 +53,20 @@ Recently used models appear at the top of the picker, so switching back is two k
 - **Other models are not Claude.** They can be weaker at file edits and tool calls.
 - **You always see what answers.** While another provider is in use, a yellow line above the prompt shows the model and the provider. Claude Code's own status line keeps its Claude model name.
 
-## Update
+## Install, update, remove — all commands
 
-```bash
-claude plugin marketplace update codetor && claude plugin update connect@codetor
-```
+Run these in a terminal (not inside Claude Code). Restart Claude Code after each one.
 
-Then restart Claude Code.
+| What | Command |
+|---|---|
+| **Install** | `claude plugin marketplace add codetor-sh/codetor-provider && claude plugin install connect@codetor` |
+| **Update** | `claude plugin marketplace update codetor && claude plugin update connect@codetor` |
+| **Turn off for a while** | `claude plugin disable connect@codetor` (back on: `claude plugin enable connect@codetor`) |
+| **Remove** | `claude plugin uninstall connect@codetor && claude plugin marketplace remove codetor` |
 
-## Uninstall
+**Updates:** when a new version is out, a yellow note appears above the prompt and once at start-up. Type `/connect update` inside Claude Code (or run the Update command above), then restart.
 
-```bash
-claude plugin uninstall connect@codetor
-```
-
-Run `/connect off` first, so Claude Code is back to its plain setup.
+**Before you remove it:** type `/connect off` inside Claude Code first, so Claude Code is back to its plain setup. To also delete your stored keys, type `/connect forget all` before that. Nothing else is left behind except the folder `connect` in the Claude Code config folder (`~/.claude/connect`), which you can delete.
 
 ## Trouble?
 

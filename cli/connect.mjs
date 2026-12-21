@@ -18,7 +18,7 @@ const ROOT = path.resolve(HERE, '..');
 const CFG_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const SETTINGS = path.join(CFG_DIR, 'settings.json');
 const DATA = process.env.CONNECT_DATA_DIR || path.join(CFG_DIR, 'connect');
-const F = { keys: path.join(DATA, 'keys.json'), state: path.join(DATA, 'state.json'), bridge: path.join(DATA, 'bridge.json'), log: path.join(DATA, 'bridge.log'), pending: path.join(DATA, 'pending.json'), recent: path.join(DATA, 'model.json'), scrub: path.join(DATA, 'scrub.json'), blank: path.join(DATA, 'blank.json'), live: path.join(DATA, 'live.json'), route: path.join(DATA, 'route.json'), opts: path.join(DATA, 'options.json'), backup: path.join(CFG_DIR, 'settings.json.connect.bak') };
+const F = { keys: path.join(DATA, 'keys.json'), state: path.join(DATA, 'state.json'), bridge: path.join(DATA, 'bridge.json'), log: path.join(DATA, 'bridge.log'), pending: path.join(DATA, 'pending.json'), recent: path.join(DATA, 'model.json'), scrub: path.join(DATA, 'scrub.json'), blank: path.join(DATA, 'blank.json'), live: path.join(DATA, 'live.json'), route: path.join(DATA, 'route.json'), update: path.join(DATA, 'update.json'), opts: path.join(DATA, 'options.json'), backup: path.join(CFG_DIR, 'settings.json.connect.bak') };
 const PRESETS = process.env.CONNECT_PRESETS || path.join(ROOT, 'providers.json');
 const CATALOG_FILE = process.env.CONNECT_CATALOG || path.join(DATA, 'models.json');
 const BRIDGE_JS = process.env.CONNECT_BRIDGE || path.join(ROOT, 'bridge', 'codetor-bridge.mjs');
@@ -279,7 +279,7 @@ async function cmdSearch(q) {
   hits.forEach((h) => console.log(rowText(h.x, h.i, keys)));
 }
 function cmdRecent() { const d = readJson(F.recent, { recent: [] }); if (!d.recent?.length) return console.log('No recent models yet.'); d.recent.slice(0, 5).forEach((r) => console.log(`${r.provider} | ${r.model}`)); }
-async function cmdRefresh(arg) { const r = await ensureCatalog(arg === 'force'); console.log(r.ok ? (r.cached ? 'Catalogue is fresh (under an hour old).' : 'Catalogue updated.') : `Catalogue not updated (${r.reason}).`); }
+async function cmdRefresh(arg) { await checkUpdate(arg === 'force'); const r = await ensureCatalog(arg === 'force'); console.log(r.ok ? (r.cached ? 'Catalogue is fresh (under an hour old).' : 'Catalogue updated.') : `Catalogue not updated (${r.reason}).`); }
 async function cmdForget(q) {
   const keys = readJson(F.keys, {});
   if (!q) die('Usage: forget <provider> | forget all');
@@ -424,6 +424,22 @@ function setupOne(name, quiet) {
   fs.mkdirSync(path.dirname(dest), { recursive: true }); fs.writeFileSync(dest, body);
   if (!quiet) console.log(`Written: ${dest} (bare /connect)`);
 }
+// ---------- update notice ----------
+// The newest version is read from the plugin's own repository a few times a day, in the background. Nothing is installed by itself:
+// the user is told, and updates with /connect update.
+const UPDATE_URL = process.env.CONNECT_UPDATE_URL || 'https://raw.githubusercontent.com/codetor-sh/codetor-provider/main/.claude-plugin/plugin.json';
+const UPDATE_CMD = 'claude plugin marketplace update codetor && claude plugin update connect@codetor';
+const localVersion = () => readJson(path.join(ROOT, '.claude-plugin', 'plugin.json'), {}).version || '';
+const isNewer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+async function checkUpdate(force = false) {
+  if (process.env.CONNECT_NO_FETCH && !process.env.CONNECT_UPDATE_URL) return;
+  const u = readJson(F.update, {}); if (!force && Date.now() - (u.ts || 0) < 6 * 3600e3) return;
+  try { const r = await pfetch(UPDATE_URL, { headers: { 'user-agent': 'connect-plugin' }, signal: AbortSignal.timeout(8000) }); if (!r.ok) return; const v = String((await r.json()).version || ''); if (/^\d+\.\d+\.\d+$/.test(v)) writeJson(F.update, { ...u, ts: Date.now(), latest: v }); } catch { /* offline: next time */ }
+}
+const updateAvailable = () => { const l = readJson(F.update, {}).latest; const v = localVersion(); return l && v && isNewer(l, v) ? l : ''; };
+function updateNoteOnce() { const l = updateAvailable(); if (!l) return ''; const u = readJson(F.update, {}); if (u.told === l) return ''; writeJson(F.update, { ...u, told: l }); return `connect ${l} is available (you have ${localVersion()}). Update: type /connect update, or run in a terminal: ${UPDATE_CMD}  Then restart Claude Code.`; }
+async function cmdUpdateCheck() { await checkUpdate(true); const l = updateAvailable(); console.log(l ? `UPDATE ${l} (installed: ${localVersion()}). Run: ${UPDATE_CMD}` : `Up to date (${localVersion()}).`); }
+
 const WELCOME = 'connect is installed. Type /connect to pick a model provider (GPT, Gemini, DeepSeek, your own Anthropic key and more). The conversation stays the same when you switch. Back to your own Claude at any time: /connect claude. Undo everything: /connect off.';
 // A setup written by a version before the router pointed Claude Code straight at a provider: move it onto the router, or back to plain Claude Code.
 function migrateLegacy() {
@@ -432,8 +448,9 @@ function migrateLegacy() {
   const r = spawnSync(process.execPath, [self, 'use', st.name, ...(model ? [model] : [])], { stdio: 'ignore', timeout: 60000 });
   if (r.status !== 0) spawnSync(process.execPath, [self, 'off'], { stdio: 'ignore', timeout: 30000 });
 }
-function welcomeOnce() { const o = readJson(F.opts, {}); if (o.welcomed) return; writeJson(F.opts, { ...o, welcomed: true }); console.log(JSON.stringify({ systemMessage: WELCOME })); }
-async function cmdStartup() { try { cleanBlanks(); } catch { /* silent */ } try { repairFiles(); } catch { /* silent */ } try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } try { migrateLegacy(); } catch { /* silent */ } await cmdEnsure(true).then(() => {}, () => {}); try { welcomeOnce(); } catch { /* silent */ } }
+function welcomeOnce() { const o = readJson(F.opts, {}); if (o.welcomed) return ''; writeJson(F.opts, { ...o, welcomed: true }); return WELCOME; }
+function startupNotes() { const notes = [welcomeOnce(), updateNoteOnce()].filter(Boolean); if (notes.length) console.log(JSON.stringify({ systemMessage: notes.join('  ') })); }
+async function cmdStartup() { try { cleanBlanks(); } catch { /* silent */ } try { repairFiles(); } catch { /* silent */ } try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } try { migrateLegacy(); } catch { /* silent */ } await cmdEnsure(true).then(() => {}, () => {}); try { startupNotes(); } catch { /* silent */ } }
 
 // Machine-readable data for the in-terminal /connect dialog (the mod in mod/connect-ui.tsx).
 async function cmdJson(what, q) {
@@ -446,7 +463,7 @@ async function cmdJson(what, q) {
   }
   if (what === 'now') { // what the band above the prompt shows
     const st = readJson(F.state, {}); const rt = readJson(F.route, null);
-    return console.log(JSON.stringify({ name: st.name || '', model: rt?.model || '', own: !st.name || rt?.kind === 'login' }));
+    return console.log(JSON.stringify({ name: st.name || '', model: rt?.model || '', own: !st.name || rt?.kind === 'login', update: updateAvailable() }));
   }
   if (what === 'providers') {
     const keys = readJson(F.keys, {}); const st = readJson(F.state, {});
@@ -484,6 +501,7 @@ try {
     case 'pending': cmdPending(rest[0], rest[1]); break;
     case 'hook-key': await cmdHookKey(); break;
     case 'scrub': await cmdScrub(rest[0]); break;
+    case 'update-check': await cmdUpdateCheck(); break;
     case 'repair': cmdRepair(); break;
     case 'status': await cmdStatus(); break;
     case 'settle': await sleep(3500); break; // how long an open window needs to pick up new settings

@@ -21,11 +21,13 @@ fs.writeFileSync(presets, JSON.stringify({ providers: [
   { name: 'MockBridged', base_url: '', bridge: { upstream: `http://127.0.0.1:${MOCK_PORT}/v1`, port: BR_PORT }, model: 'mock-model', tier: 'paid', status: 'x', env: { CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' } },
 ] }));
 
+let mockVersion = '99.0.0';
 const mock = http.createServer((req, res) => {
   const chunks = []; req.on('data', (c) => chunks.push(c));
   req.on('end', () => {
     const okKey = req.headers['x-api-key'] === KEY || req.headers.authorization === `Bearer ${KEY}`;
     const send = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+    if (req.url === '/plugin.json') return send(200, { version: mockVersion });
     if (!okKey) return send(401, { error: 'bad key' });
     if (req.url.startsWith('/v1/models')) return send(200, { data: [{ id: 'alpha' }, { id: 'beta-free' }] });
     if (req.url === '/v1/messages') return send(200, { type: 'message' });
@@ -186,6 +188,16 @@ try {
     assert.deepEqual(ids, ['call_1__tsig__x0_B_ab_cd__', 'call_2__tsig__v2_QUJD-_x', 'toolu_01abc']); assert.equal(fs.statSync(tf).size, size);
     r = await run(['repair']); assert.match(r.stdout, /Nothing to repair/);
     ok('repair neutralises old Gemini tool ids in place and leaves valid ids alone');
+  }
+  // update notice: a newer version in the repository is announced once at start-up and reported to the band; nothing installs by itself
+  {
+    const U = { CONNECT_UPDATE_URL: `http://127.0.0.1:${MOCK_PORT}/plugin.json` };
+    r = await run(['update-check'], '', U); assert.match(r.stdout, /^UPDATE 99\.0\.0 \(installed: \d+\.\d+\.\d+\)\. Run: claude plugin marketplace update codetor && claude plugin update connect@codetor/);
+    assert.equal(JSON.parse((await run(['json', 'now'])).stdout).update, '99.0.0');
+    r = await run(['startup'], '', U); assert.match(JSON.parse(r.stdout).systemMessage, /connect 99\.0\.0 is available.*\/connect update/);
+    r = await run(['startup'], '', U); assert.equal(r.stdout.trim(), '', 'told once per version');
+    mockVersion = '0.0.1'; r = await run(['update-check'], '', U); assert.match(r.stdout, /^Up to date/); assert.equal(JSON.parse((await run(['json', 'now'])).stdout).update, '');
+    ok('update notice: announced once per new version, shown in the band data, silent when up to date');
   }
   console.log(`OK: ${n} check groups passed`);
 } catch (err) { console.error('ERROR:', err.message); process.exitCode = 1; }

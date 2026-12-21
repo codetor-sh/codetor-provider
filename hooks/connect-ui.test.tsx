@@ -146,3 +146,22 @@ test('while another provider answers, a yellow line above the prompt names the m
   expect(await ui.find({ type: 'Text', text: /gpt-5\.6/ })).toBeUndefined()
   await ui.unmount()
 })
+
+test('a new version is announced above the prompt even on the own Claude account; /connect update runs the two plugin commands', async ($, on) => {
+  const runs: string[] = []
+  on('process.run', (_, e: any) => { runs.push(e.argv.join(' ')); const a = e.argv.slice(2).join(' '); return { value: { exitCode: 0, stdout: a === 'json now' ? JSON.stringify({ name: '', model: '', own: true, update: runs.some(x => x.startsWith('claude plugin update')) ? '' : '0.9.9' }) : 'OK', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  on('ui.open', () => ({ value: { isPlaced: true } })); on('ui.focus', () => ({ value: undefined })); on('ui.close', () => ({ value: undefined })); on('ui.log', () => ({ value: undefined }))
+  const BAND = { plugin: 'connect', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 3 } } as const
+  await $.command.run({ command: 'connect', args: 'claude' })
+  let ui = await $.ui.mount(BAND)
+  expect((await ui.find({ type: 'Text', text: /connect 0\.9\.9 is available/ }))?.props?.color).toBe('warning')
+  expect(await ui.find({ type: 'Text', text: /\/connect update/ })).toBeTruthy()
+  await ui.unmount()
+  const r = await $.command.run({ command: 'connect', args: 'update' })
+  expect(r.text).toMatch(/updated\. Restart Claude Code/)
+  expect(runs).toContain('claude plugin marketplace update codetor')
+  expect(runs).toContain('claude plugin update connect@codetor')
+  ui = await $.ui.mount(BAND)
+  expect(await ui.find({ type: 'Text', text: /is available/ })).toBeUndefined()
+  await ui.unmount()
+})
