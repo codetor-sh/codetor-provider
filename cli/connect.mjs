@@ -99,7 +99,7 @@ const strayKey = () => {
   const e = readJson(SETTINGS, {}).env || {}; const get = (n) => val(e[n]) || (e[n] === '' ? null : val(process.env[n]));
   const key = get('ANTHROPIC_API_KEY'); return !!get('ANTHROPIC_AUTH_TOKEN') || !!(key && !declined(key));
 };
-const STRAY_NOTE = 'Note: an Anthropic API key is set outside this plugin (settings.json "env" or your shell). Claude Code uses it instead of your /login until you remove ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN there.';
+const STRAY_NOTE = 'Note: Claude Code is using an Anthropic API key that you set yourself, not your /login. To use /login instead, remove ANTHROPIC_API_KEY from your settings or shell and restart Claude Code.';
 
 function applySettings({ name, url, key, auth, model, small, extra }) {
   const cfg = readJson(SETTINGS, {}); cfg.env = cfg.env || {}; dropLeftovers(cfg.env);

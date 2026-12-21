@@ -212,7 +212,7 @@ try {
     r = await hook('/connect off'); assert.match(JSON.parse(r.stdout).reason, /Restored/); assert.equal((await hook('/connect gemini')).stdout.trim(), '');
     ok('/connect claude, off and status work without any model answering');
     const c = settings(); c.env.ANTHROPIC_API_KEY = 'users-own-key-123456'; fs.writeFileSync(SETTINGS, JSON.stringify(c));
-    r = await run(['off']); assert.equal(settings().env.ANTHROPIC_API_KEY, 'users-own-key-123456'); assert.match(r.stdout, /set outside this plugin/); assert.equal(JSON.parse((await run(['json', 'now'])).stdout).stray, true);
+    r = await run(['off']); assert.equal(settings().env.ANTHROPIC_API_KEY, 'users-own-key-123456'); assert.match(r.stdout, /API key that you set yourself/); assert.equal(JSON.parse((await run(['json', 'now'])).stdout).stray, true);
     ok("a key the user set themselves is left alone but pointed out");
     fs.writeFileSync(path.join(CFG, '.claude.json'), JSON.stringify({ customApiKeyResponses: { approved: [], rejected: ['ers-own-key-123456'] } }));
     assert.equal(JSON.parse((await run(['json', 'now'])).stdout).stray, false); delete c.env.ANTHROPIC_API_KEY; fs.writeFileSync(SETTINGS, JSON.stringify(c));

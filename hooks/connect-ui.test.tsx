@@ -165,3 +165,11 @@ test('a new version is announced above the prompt even on the own Claude account
   expect(await ui.find({ type: 'Text', text: /is available/ })).toBeUndefined()
   await ui.unmount()
 })
+
+test('on the own Claude account with nothing to update, no line is drawn above the prompt, whatever keys the user has set', async ($, on) => {
+  on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify({ name: '', model: '', own: true, paid: false, stray: true, update: '' }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  await $.command.run({ command: 'connect', args: 'claude' })
+  const ui = await $.ui.mount({ plugin: 'connect', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 3 } } as const)
+  expect(await ui.find({ type: 'Text', text: /API key|available|Claude/ })).toBeUndefined()
+  await ui.unmount()
+})
