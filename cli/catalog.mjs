@@ -28,7 +28,7 @@ const SKIP = new Set(['github-copilot', 'amazon-bedrock', 'azure', 'azure-cognit
 // Providers whose catalogue entry has no `api` field because the SDK knows the URL. All speak the OpenAI chat format.
 const BASE = { anthropic: 'https://api.anthropic.com', openai: 'https://api.openai.com/v1', google: 'https://generativelanguage.googleapis.com/v1beta/openai', groq: 'https://api.groq.com/openai/v1', cerebras: 'https://api.cerebras.ai/v1', mistral: 'https://api.mistral.ai/v1', xai: 'https://api.x.ai/v1', deepinfra: 'https://api.deepinfra.com/v1/openai', togetherai: 'https://api.together.xyz/v1', perplexity: 'https://api.perplexity.ai' };
 // Shown first, in this order (OpenCode puts its own picks, Anthropic, OpenAI and Google first).
-export const POPULAR = ['anthropic', 'openai', 'google', 'deepseek', 'moonshotai', 'kimi-code-plan-global', 'openrouter', 'groq', 'cerebras', 'mistral', 'nvidia', 'zai'];
+export const POPULAR = ['anthropic', 'openai', 'chatgpt', 'google', 'deepseek', 'ollama', 'lmstudio', 'moonshotai', 'kimi-code-plan-global', 'openrouter', 'groq', 'cerebras', 'mistral', 'nvidia', 'zai'];
 
 const hashPort = (id) => 18800 + ([...id].reduce((a, c) => (a * 31 + c.charCodeAt(0)) >>> 0, 7) % 150);
 export const isFreeModel = (m) => !!m && !!m.cost && m.cost.input === 0 && m.cost.output === 0;

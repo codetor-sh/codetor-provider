@@ -1,7 +1,7 @@
 {
   "name": "connect",
   "description": "/connect inside Claude Code: pick a provider and model from a list (Anthropic, DeepSeek, Gemini, OpenAI and more) and switch without leaving the conversation",
-  "version": "0.8.9",
+  "version": "0.9.0",
   "author": {
     "name": "codetor"
   },

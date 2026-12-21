@@ -1,11 +1,11 @@
 ---
 description: Point Claude Code at another model (like OpenCode's /connect): pick a provider and model, add the key, keep chatting in the same session
-argument-hint: [provider|text] [model] | free | claude | off | status | update | uninstall | fallback on|off | forget <provider>
+argument-hint: [provider|text] [model] | free | claude | off | status | usage | fav | next | update | uninstall | fallback on|off | forget <provider>
 allowed-tools: Bash(node *), AskUserQuestion
 ---
 You are running the `/connect` command. Goal: the user switches Claude Code's model to another provider WITHOUT LEAVING THIS CONVERSATION. Claude Code talks to one local router and the router sends each request to the chosen provider, so a switch changes nothing on Claude Code's side: the same conversation continues, with no forked copy. Reply in the user's language.
 
-Tool: `node "${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs" <command>`. Commands: `list [free|all]`, `search <text>`, `recent`, `refresh`, `keys`, `models <name> [text] [--all]`, `pending <name> [model]`, `use <name> [model]`, `status`, `off`, `fallback [on|off]`, `repair`, `forget <name|all>`, `ensure`.
+Tool: `node "${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs" <command>`. Commands: `list [free|all]`, `search <text>`, `recent`, `refresh`, `keys`, `models <name> [text] [--all]`, `pending <name> [model]`, `use <name> [model]`, `status`, `usage`, `fav`, `next`, `login chatgpt`, `off`, `fallback [on|off]`, `repair`, `forget <name|all>`, `ensure`.
 
 ## HARD RULES (never break)
 - NEVER ask the user for an API key in the chat, never write one, never show one, never put one in a command argument. The user types the key themselves as `/connect-key <key>`: the plugin's hook intercepts that text BEFORE the model, stores it, and never sends it to the model.
@@ -15,6 +15,10 @@ Tool: `node "${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs" <command>`. Commands: `list 
 **Argument `forget <name>` or `forget all`** (reset a key): run `forget "<name>"` (or `forget all`) and report the result in one sentence. Do not ask for or show the key.
 
 **Argument `off` or `status`:** run that command and report the result in one sentence. `off` removes every change the plugin made (plain Claude Code again); to only go back to the own Claude account and keep switching quick, use `claude`.
+
+**Argument `usage`, `fav` or `next`:** run that command and show its output. `usage` lists requests, tokens and estimated cost per model; `fav` marks (or unmarks) the model in use as a favourite; `next` switches to the next favourite, with the own Claude account as the last stop.
+
+**Output starts with `NOT_SIGNED_IN`:** run `login chatgpt` with a 330-second timeout (it opens the user's browser; tell them to finish there), then repeat the `use` command.
 
 **Argument `update`:** run `update-check`. If the output starts with `UPDATE`, tell the user to run the command line it names in a terminal and then restart Claude Code (do not run it yourself). If it says `Up to date`, say so in one sentence.
 
@@ -51,4 +55,7 @@ Tool: `node "${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs" <command>`. Commands: `list 
 - The local router starts automatically; nothing to install. If it stops, the next message restarts it (`ensure`).
 - The very first switch needs a few seconds before Claude Code uses the router; later switches are instant.
 - While another provider is in use, a yellow line above the prompt shows its model and name; Claude Code's own status line keeps the Claude model name. `/connect status` shows the same in text.
+- Thinking level: `/effort` also applies to other models that support it; the closest level the model accepts is sent.
+- Ollama and LM Studio on this computer need no key and are offered while they are running.
+- Costs in `usage` are estimates from list prices; the provider's bill is what counts.
 - Other models can be weaker than Claude at file edits and tool calls. Do not promise the same results.

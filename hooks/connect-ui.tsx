@@ -30,10 +30,10 @@ const PLATFORM = typeof process !== 'undefined' && process?.platform ? String(pr
 const NODE_HOW = PLATFORM === 'win32' ? 'winget install OpenJS.NodeJS.LTS' : PLATFORM === 'darwin' ? 'brew install node' : PLATFORM === 'linux' ? 'sudo apt install nodejs' : 'Windows: winget install OpenJS.NodeJS.LTS  ·  macOS: brew install node  ·  Linux: sudo apt install nodejs'
 const NO_NODE = `connect: Node.js is not installed on this computer. Run this command in a terminal: ${NODE_HOW}  (or get the installer at nodejs.org). Then restart Claude Code and type /connect.`
 
-async function cli($: any, args: string[], stdin?: string) {
+async function cli($: any, args: string[], stdin?: string, timeoutMs = 120000) {
   for (const runtime of ['node', 'bun']) {
     let r
-    try { r = await $.process.run([runtime, `${$.plugin.root}/cli/connect.mjs`, ...args], { timeoutMs: 120000, ...(stdin === undefined ? {} : { stdin }) }) } catch (err) { if (/ENOENT|not found|no such file/i.test(String(err))) continue; return { ok: false, out: String(err) } }
+    try { r = await $.process.run([runtime, `${$.plugin.root}/cli/connect.mjs`, ...args], { timeoutMs, ...(stdin === undefined ? {} : { stdin }) }) } catch (err) { if (/ENOENT|not found|no such file/i.test(String(err))) continue; return { ok: false, out: String(err) } }
     return { ok: r.exitCode === 0, out: String(r.stdout + (r.stderr ? `\n${r.stderr}` : '')).trim() }
   }
   return { ok: false, out: NO_NODE }
@@ -42,7 +42,7 @@ async function cli($: any, args: string[], stdin?: string) {
 async function refreshNow($: any) {
   const r = await cli($, ['json', 'now'])
   if (!r.ok) return
-  try { const j = JSON.parse(r.out) as Now; await update($, now, () => ({ name: String(j.name || ''), model: String(j.model || ''), own: j.own !== false, paid: !!j.paid, update: String(j.update || '') })) } catch {}
+  try { const j = JSON.parse(r.out) as Now; await update($, now, () => ({ name: String(j.name || ''), model: String(j.model || ''), own: j.own !== false, paid: !!j.paid, update: String(j.update || ''), plan: String(j.plan || ''), spent: String(j.spent || '') })) } catch {}
 }
 function set($: any, patch: Partial<DialogState>) { return update($, dialog, s => ({ ...s, ...patch })) }
 // A new screen drops the element that held the keys: take the keyboard back and put it on the screen's field.
@@ -51,15 +51,17 @@ async function show($: any, patch: Partial<DialogState>, field: string) {
   await $.ui.open({ id: PANE, title: 'Connect a provider', focus: true, closeOnEscape: true, holdToasts: true })
   try { await $.ui.focus({ requestId: PANE, key: field }) } catch {}
 }
-async function finish($: any, text: string) {
+async function finish($: any, text: string, extra = '') {
   await refreshNow($)
   await $.ui.close({ id: PANE })
   $.ui.log(text)
+  if (extra) $.ui.log(extra)
   await set($, EMPTY)
 }
 
 // One plain sentence for the usual refusals; anything else shows the provider's own first line.
 function explain(out: string) {
+  if (/ChatGPT usage limit|does not allow plan usage|sign-in has ended/i.test(out)) return (out.match(/(ChatGPT usage limit|Your ChatGPT)[^"]*/)?.[0] || out).slice(0, 260)
   if (/HTTP 402|credit|balance|billing|insufficient/i.test(out)) return 'This API account has no credit. Add funds at the provider, or pick another one.'
   if (/HTTP 429|quota|rate.?limit/i.test(out)) return 'The provider says its limit is reached. Try later or pick another model.'
   if (/HTTP 404|model.{0,20}(not found|not exist)|not supported/i.test(out)) return 'This model is not available with your key. Pick another one.'
@@ -70,7 +72,7 @@ async function openDialog($: any, preselect?: string) {
   const r = await cli($, ['json', 'providers'])
   if (!r.ok) return { text: r.out, isTextDisplayOnly: true as const }
   const j = JSON.parse(r.out)
-  await set($, { ...EMPTY, providers: j.providers, active: j.active || '', model: j.model || '', own: j.own !== false, routed: !!j.routed, recent: j.recent || [], canFallback: !!j.canFallback, fallback: !!j.fallback })
+  await set($, { ...EMPTY, providers: j.providers, active: j.active || '', model: j.model || '', own: j.own !== false, routed: !!j.routed, recent: j.recent || [], favorites: j.favorites || [], canFallback: !!j.canFallback, fallback: !!j.fallback })
   const opened = await $.ui.open({ id: PANE, title: 'Connect a provider', focus: true, closeOnEscape: true, holdToasts: true, rows: LIST_ROWS + 15 })
   if (!opened.isPlaced) return { text: `The dialog could not open here (${opened.reason}). Type /connect with a provider name instead.`, isTextDisplayOnly: true as const }
   if (preselect) {
@@ -87,7 +89,17 @@ async function openDialog($: any, preselect?: string) {
   return { text: 'Choose a provider in the dialog (Esc closes it).', isTextDisplayOnly: true as const }
 }
 
+// ChatGPT: the browser does the sign-in; the dialog waits, and Esc simply stops waiting here.
+async function signIn($: any, name: string) {
+  await set($, { screen: 'busy', provider: name, note: 'Finish the sign-in in your browser, then come back here. Eligible requests will use your ChatGPT plan.' })
+  const r = await cli($, ['login', 'chatgpt'], undefined, 330000)
+  const s = await read($, dialog)
+  if (s.screen !== 'busy' || s.provider !== name) return // the user left the dialog meanwhile
+  if (!r.ok) return show($, { screen: 'providers', query: '', note: r.out.split('\n')[0].slice(0, 200) }, 'search')
+  return loadModels($, name)
+}
 async function choose($: any, p: Provider) {
+  if (p.oauth && !p.hasKey) return signIn($, p.name)
   if (!p.hasKey) return show($, { screen: 'key', provider: p.name, query: '', note: '' }, 'apikey')
   return loadModels($, p.name)
 }
@@ -121,7 +133,8 @@ async function connect($: any, name: string, model: string) {
   }
   // already behind the router: the switch is instant; the very first switch waits for Claude Code to pick up the address
   if (!(await read($, dialog)).routed) { await set($, { note: 'Switching…' }); await cli($, ['settle']) }
-  return finish($, `Now using ${name}${model ? ` · ${model}` : ''}. Same conversation. Back to your own Claude: /connect claude`)
+  const extra = r.out.split('\n').filter(l => /^(WARNING:|You're using your ChatGPT plan)/.test(l)).join(' ')
+  return finish($, `Now using ${name}${model ? ` · ${model}` : ''}. Same conversation. Back to your own Claude: /connect claude`, extra)
 }
 
 async function ownClaude($: any) {
@@ -165,10 +178,33 @@ async function runUninstall($: any) {
   } catch { return say(`Claude Code is back to its plain setup. ${manual}`) }
   return say('connect is removed and Claude Code is back to its plain setup. Restart Claude Code. Your stored keys are still in the "connect" folder of the Claude Code config folder; delete it if you do not need them.')
 }
+// "forget x", "fallback on" and "<provider> <model>" are carried out here: a weak model must not stand between the user and a switch.
+async function runDirect($: any, args: string) {
+  const say = (text: string) => ({ text, isTextDisplayOnly: true as const })
+  const [first, ...more] = args.split(/\s+/); const rest = more.join(' ')
+  if (/^forget$/i.test(first)) { const r = await cli($, ['forget', rest]); await refreshNow($); return say(r.out) }
+  if (/^fallback$/i.test(first) && /^(on|off)$/i.test(rest)) return say((await cli($, ['fallback', rest.toLowerCase()])).out)
+  if (more.length !== 1) return null
+  const l = await cli($, ['json', 'providers']); if (!l.ok) return null
+  const q = first.toLowerCase(); const all = JSON.parse(l.out).providers as Provider[]
+  const p = all.find(x => x.id === q) || all.find(x => x.name.toLowerCase().startsWith(q)); if (!p) return null
+  if (/^(sk-|gsk_|AIza|AQ\.)/.test(rest)) return say(`That looks like a key, so it was not used. Type /connect ${q} and paste it in the key field. This one is now in your prompt history: replace it at the provider.`)
+  if (!p.hasKey) return openDialog($, p.id || p.name)
+  const r = await cli($, ['use', p.name, rest]); await refreshNow($)
+  if (!r.ok) return say(`${explain(r.out)} Nothing was changed.`)
+  const warn = r.out.split('\n').filter(x => /^WARNING:/.test(x)).join(' ')
+  return say(`Now using ${p.name} · ${rest}. Same conversation. Back to your own Claude: /connect claude${warn ? ` ${warn}` : ''}`)
+}
 async function handle($: any, e: any, next: any) {
   const args = String(e.args || '').trim()
   if (/^update$/i.test(args)) return runUpdate($)
   if (/^uninstall$/i.test(args)) return runUninstall($)
+  if (/^(usage|fav|next)$/i.test(args)) {
+    const r = await cli($, [args.toLowerCase()])
+    if (!/^usage$/i.test(args)) await refreshNow($)
+    const text = /^next$/i.test(args) && r.ok && /^OK: /.test(r.out) ? r.out.split('\n')[0].replace(/^OK: /, 'Now using ').replace(/ — check passed\..*/, '. Same conversation.') : r.out
+    return { text, isTextDisplayOnly: true as const }
+  }
   if (/^(off|claude|status)$/i.test(args)) {
     const a = args.toLowerCase()
     const r = await cli($, a === 'claude' ? ['use', 'claude'] : [a])
@@ -176,7 +212,9 @@ async function handle($: any, e: any, next: any) {
     const text = !r.ok || a === 'status' ? r.out : a === 'off' ? 'connect is switched off: plain Claude Code with your own account (/login).' : 'Now using your own Claude account (/login). Same conversation.'
     return { text, isTextDisplayOnly: true as const }
   }
-  if (args && /\s/.test(args)) return next(e) // "forget x", "<provider> <model>" and other forms keep the text flow (the band catches up with the next prompt)
+  const direct = args && /\s/.test(args) ? await runDirect($, args) : null
+  if (direct) return direct
+  if (args && /\s/.test(args)) return next(e) // free text ("the cheapest gemini"): the model works it out
   return openDialog($, args || undefined)
 }
 export const register: Register = on => {
@@ -197,7 +235,7 @@ export const register: Register = on => {
       <Box gap="sm">
         {other && <Text color="warning" bold>● {n.model || n.name}</Text>}
         {other && n.model ? <Text color="warning">{n.name}</Text> : ''}
-        {other && <Text dimColor>{n.paid ? 'billed to your API key' : 'not Claude'} · /connect claude to go back</Text>}
+        {other && <Text dimColor>{n.plan === 'chatgpt' ? 'Using ChatGPT plan' : n.paid ? 'billed to your API key' : 'not Claude'}{n.spent && n.spent !== '$0' ? ` · ${n.spent} today` : ''} · /connect claude to go back</Text>}
         {n.update ? <Text color="warning">{other ? '· ' : ''}connect {n.update} is available</Text> : ''}
         {n.update ? <Text dimColor>type /connect update</Text> : ''}
       </Box>
@@ -277,11 +315,12 @@ export const register: Register = on => {
       <Button key={`p:${p.name}`} plain onPress={() => choose($, p)}>
         {p.name}
         {p.active ? <Text color="success"> ● active</Text> : ''}
-        <Text dimColor>{p.hasKey ? '  ✓ key' : ''}{p.free ? '  · free models' : ''}</Text>
+        <Text dimColor>{p.oauth ? (p.hasKey ? `  ✓ ${p.who || 'signed in'}` : '  Continue with ChatGPT, no key') : p.local ? '  running, no key' : `${p.hasKey ? '  ✓ key' : ''}${p.free ? '  · free models' : ''}`}</Text>
       </Button>
     )
     const showClaude = score('claude your own account login', s.query) > 0
     const now = s.own ? 'Claude · your own account' : `${s.active}${s.model ? ` · ${s.model}` : ''}`
+    const favorites = s.query ? [] : (s.favorites || [])
     const recent = s.query ? [] : s.recent.filter(r => !(r.provider === s.active && r.model === s.model))
     return (
       <Box flexDirection="column" paddingX={2}>
@@ -291,6 +330,8 @@ export const register: Register = on => {
         {note}
         {showClaude && <Button key="p:claude" plain onPress={() => ownClaude($)}>Claude <Text dimColor>your own account (/login), no key</Text>{s.own ? <Text color="success"> ● active</Text> : ''}</Button>}
         {showClaude && s.canFallback && <Button key="o:fallback" plain onPress={() => toggleFallback($)}>  At the plan limit use my Anthropic API key <Text color={s.fallback ? 'success' : undefined} dimColor={!s.fallback}>{s.fallback ? '[on]' : '[off]'}</Text></Button>}
+        {favorites.length > 0 && <Text dimColor>★ Favourites (/connect next switches between them)</Text>}
+        {favorites.map(r => <Button key={`f:${r.provider}:${r.model}`} plain onPress={() => connect($, r.provider, r.model)}>{r.model} <Text dimColor>{r.provider}</Text>{r.provider === s.active && r.model === s.model ? <Text color="success"> ● active</Text> : ''}</Button>)}
         {recent.length > 0 && <Text dimColor>Recent</Text>}
         {recent.map(r => <Button key={`r:${r.provider}:${r.model}`} plain onPress={() => connect($, r.provider, r.model)}>{r.model} <Text dimColor>{r.provider}</Text></Button>)}
         {popular.length > 0 && <Text dimColor>Popular</Text>}
@@ -299,7 +340,7 @@ export const register: Register = on => {
         {other.slice(0, room).map(row)}
         {hits.length === 0 && <Text dimColor>No provider matches "{s.query}".</Text>}
         <Text dimColor>type to search {s.providers.length} providers · ↑↓ move · enter select · esc close</Text>
-        <Text dimColor>Switching keeps this conversation. /connect off removes every change.</Text>
+        <Text dimColor>/connect fav keeps the model in use as a favourite · /connect usage shows the cost</Text>
       </Box>
     )
   })

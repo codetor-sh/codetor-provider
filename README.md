@@ -43,13 +43,30 @@ Prefer to stay inside Claude Code? Type these two lines instead, then restart it
 | Open the picker | `/connect` |
 | Go back to your own Claude account | `/connect claude` |
 | See where requests go now | `/connect status` |
+| Keep the model in use as a favourite (type it again to remove it) | `/connect fav` |
+| Switch to the next favourite; your own Claude account is the last stop | `/connect next` |
+| See requests, tokens and estimated cost | `/connect usage` |
 | Remove every change the plugin made | `/connect off` |
 | Keep working on your API key when your Claude plan limit is reached | `/connect fallback on` |
 | Delete a stored key | `/connect forget <provider>` |
 | Update the plugin | `/connect update` |
 | Remove the plugin | `/connect uninstall` |
 
-Recently used models appear at the top of the picker, so switching back is two key presses.
+Favourites and recently used models appear at the top of the picker, so switching back is two key presses.
+
+### Models on your own computer
+
+Start [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) (its local server) and open `/connect`: it is listed while it is running, with the models you installed. No key, no cost, and your conversation stays on your computer.
+
+Claude Code sends long instructions, so the model needs a large context. For Ollama set `OLLAMA_CONTEXT_LENGTH=64000` and restart it; the plugin warns you when Ollama loaded a model with less than 32000. Small models are often too weak for coding.
+
+### Thinking level
+
+Claude Code's own `/effort` also works for other models. The plugin sends the level you chose, or the closest lower one the model accepts. Models without levels are left alone, and so are providers that speak Claude's own format, such as DeepSeek.
+
+### Cost and limits
+
+`/connect usage` shows requests, tokens and the estimated cost per model for the last 31 days. The yellow line shows what the provider in use has cost today. The numbers come from list prices, so the provider's own bill is what counts. When Claude reports how much of your plan is used, `/connect usage` shows that too.
 
 ## What stays and what changes
 
@@ -77,6 +94,7 @@ Subagents also run on the model you picked, even if their file names a Claude mo
 | OpenAI (GPT, Codex) | tested |
 | Gemini (Google) | tested |
 | DeepSeek | tested |
+| Ollama, LM Studio (on your computer) | tested with a simulated server only |
 | Kimi, OpenRouter, Groq, Cerebras, Mistral, NVIDIA, Z.ai and the rest of the catalogue | listed, not tested yet |
 
 Skills and subagents were tested with GPT, Gemini and DeepSeek. Some models cannot call tools and do not work in Claude Code; they are hidden from the list.
@@ -129,6 +147,7 @@ Run these in a terminal (not inside Claude Code). Restart Claude Code after each
 - **The provider you pick receives your conversation**, including the files the model reads. Keep this in mind with confidential projects.
 - Keys are stored only on your computer, in the `connect` folder of the Claude Code config folder. The files are not encrypted, but only your user account can read them.
 - Keys are never written to the chat, the logs or `settings.json`.
+- The usage counter stores only numbers (requests, tokens, cost), on your computer. It never stores text from your conversation.
 - The router listens on `127.0.0.1` only, so other computers cannot use it.
 - Besides the provider, the plugin contacts only [models.dev](https://models.dev) (the model list) and GitHub (to check for a new version). No conversation or key is sent there.
 
@@ -137,5 +156,6 @@ Run these in a terminal (not inside Claude Code). Restart Claude Code after each
 ```bash
 node tests/connect.test.mjs    # CLI: keys, switching, router lifecycle, repair
 node tests/bridge.test.mjs     # router and translator: formats, streaming, tool calls
+node tests/features.test.mjs   # local models, thinking level, favourites, usage, ChatGPT sign-in
 claude plugin test .           # the in-terminal dialog
 ```

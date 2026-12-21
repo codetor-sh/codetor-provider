@@ -173,3 +173,35 @@ test('on the own Claude account with nothing to update, no line is drawn above t
   expect(await ui.find({ type: 'Text', text: /API key|available|Claude/ })).toBeUndefined()
   await ui.unmount()
 })
+
+test('favourites, a local server and ChatGPT sign-in in the dialog', async ($, on) => {
+  const calls: string[] = []; let signedIn = false; let now: any = { name: 'ChatGPT (your plan)', model: 'gpt-plan', own: false, plan: 'chatgpt' }
+  const list = () => ({ ...PROVIDERS, favorites: [{ provider: 'DeepSeek', model: 'deepseek-chat' }], recent: [], routed: true, providers: [...PROVIDERS.providers,
+    { n: 5, name: 'ChatGPT (your plan)', id: 'chatgpt', popular: true, hasKey: signedIn, oauth: true, free: false, tested: false, active: false },
+    { n: 6, name: 'Ollama (this computer)', id: 'ollama', popular: true, hasKey: true, local: true, free: true, tested: false, active: false }] })
+  on('process.run', (_, e: any) => {
+    const a = e.argv.slice(2).join(' '); if (a !== 'json now') calls.push(a); if (a === 'login chatgpt') signedIn = true
+    const out = a === 'json now' ? JSON.stringify(now) : a === 'json providers' ? JSON.stringify(list()) : a.startsWith('json models') ? JSON.stringify({ provider: 'ChatGPT (your plan)', def: 'gpt-plan', hasKey: true, rows: [{ id: 'gpt-plan', name: 'GPT Plan', free: false, ctx: 1 }] }) : a.startsWith('use ') ? 'OK: x' : a === 'usage' ? 'Usage since today' : ''
+    return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('ui.open', () => ({ value: { isPlaced: true } })); on('ui.focus', () => ({ value: undefined })); on('ui.close', () => ({ value: undefined })); on('ui.log', () => ({ value: undefined }))
+  expect((await $.command.run({ command: 'connect', args: 'usage' })).text).toMatch(/Usage since/)
+  await $.command.run({ command: 'connect' }); const ui = await $.ui.mount(PANE('terminal'))
+  expect(await ui.find({ type: 'Text', text: /running, no key/ })).toBeTruthy()
+  expect(await ui.find({ type: 'Text', text: /Continue with ChatGPT/ })).toBeTruthy()
+  await ui.press({ key: 'p:ChatGPT (your plan)' })
+  expect(calls).toContain('login chatgpt'); expect(await ui.find({ type: 'Input', key: 'apikey' })).toBeUndefined(); expect(await ui.find({ type: 'Button', key: 'm:gpt-plan' })).toBeTruthy()
+  await $.command.run({ command: 'connect' }); await ui.press({ key: 'f:DeepSeek:deepseek-chat' })
+  expect(calls).toContain('use DeepSeek deepseek-chat'); await ui.unmount()
+})
+
+test('typed forms run without the model: provider + model, forget; free text still goes on; a pasted key is not used', async ($, on) => {
+  const calls: string[] = []; let passed = 0
+  on('process.run', (_, e: any) => { const a = e.argv.slice(2).join(' '); if (!a.startsWith('json')) calls.push(a); return { value: { exitCode: 0, stdout: a === 'json providers' ? JSON.stringify(PROVIDERS) : a.startsWith('use ') ? 'OK: x' : a.startsWith('forget') ? 'Deleted the DeepSeek key.' : '{}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  on('command.run', () => { passed++; return { text: 'model' } })
+  expect((await $.command.run({ command: 'connect', args: 'deepseek deepseek-flash' })).text).toMatch(/Now using DeepSeek · deepseek-flash/)
+  expect((await $.command.run({ command: 'connect', args: 'forget deepseek' })).text).toMatch(/Deleted/)
+  expect((await $.command.run({ command: 'connect', args: 'deepseek sk-abc' })).text).toMatch(/looks like a key/)
+  expect(calls).toEqual(['use DeepSeek deepseek-flash', 'forget deepseek']); expect(passed).toBe(0)
+  await $.command.run({ command: 'connect', args: 'the cheapest gemini model' }); expect(passed).toBe(1)
+})

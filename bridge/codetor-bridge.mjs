@@ -3,9 +3,12 @@
 // Lets Claude Code work with OpenAI, Gemini (its OpenAI-compatible endpoint), OpenRouter, Groq and so on.
 // Listens on 127.0.0.1 only. The key is read only from the environment; it is never written to logs or responses.
 import { pfetch } from '../cli/net.mjs';
+import { accessToken, USAGE_URL } from '../cli/chatgpt.mjs';
+import * as meter from '../cli/usage.mjs';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 
 const PORT = Number(process.env.BRIDGE_PORT || 18741);
@@ -17,6 +20,9 @@ const TOKEN = process.env.BRIDGE_TOKEN || '';
 //   kind "openai"    -> translated to an OpenAI-compatible service (OpenAI, Gemini, ...)
 const ROUTE_FILE = process.env.BRIDGE_ROUTE || '';
 const SECRET = process.env.BRIDGE_SECRET || '';
+const USAGE_FILE = ROUTE_FILE ? path.join(path.dirname(ROUTE_FILE), 'usage.json') : '';
+const CHATGPT_FILE = ROUTE_FILE ? path.join(path.dirname(ROUTE_FILE), 'chatgpt.json') : '';
+let OAUTH = '', EFFORTS = [], PRICE = null; // from the route: ChatGPT sign-in, the thinking levels the model accepts, its list price
 const ANTHROPIC = 'https://api.anthropic.com';
 let KIND = 'openai', AUTH = 'bearer', SMALL = '', FALLBACK_KEY = '', NAME = '';
 let UP = (process.env.BRIDGE_UPSTREAM || '').replace(/\/+$/, '');
@@ -34,6 +40,7 @@ function loadRoute() {
   let r = {}; try { r = JSON.parse(fs.readFileSync(ROUTE_FILE, 'utf8')); } catch { /* no route yet: own login */ }
   KIND = r.kind || 'login'; NAME = r.name || ''; AUTH = r.auth || 'bearer'; SMALL = r.small || ''; FALLBACK_KEY = r.fallbackKey || '';
   UP = String(r.upstream || ANTHROPIC).replace(/\/+$/, ''); KEY = r.key || ''; DEFAULT_MODEL = String(r.model || '').replace(/\[1m\]$/, ''); PIN = KIND !== 'login';
+  OAUTH = r.oauth || ''; EFFORTS = r.efforts || []; PRICE = r.price || null;
   MAXTOK_PARAM = UP.includes('api.openai.com') ? 'max_completion_tokens' : 'max_tokens';
 }
 // OpenAI-compatible services such as Gemini may reject these keys; OpenAI does not need them.
@@ -125,6 +132,14 @@ function convertToolChoice(tc) {
   return undefined;
 }
 
+// Claude Code's /effort travels as output_config.effort; the closest level the model knows (not above the asked one) is sent.
+const LEVELS = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+const NO_EFFORT = new Set();
+function pickEffort(asked, model) {
+  const want = LEVELS.indexOf(asked); if (want < 0 || NO_EFFORT.has(model)) return '';
+  const have = LEVELS.filter((l) => EFFORTS.includes(l)); return have.filter((l) => LEVELS.indexOf(l) <= want).pop() || have[0] || '';
+}
+
 function buildRequest(body) {
   const model = DEFAULT_MODEL && (PIN || String(body.model || '').startsWith('claude-')) ? DEFAULT_MODEL : body.model || DEFAULT_MODEL;
   const req = { model, messages: convertMessages(body.system, body.messages), stream: !!body.stream };
@@ -132,10 +147,26 @@ function buildRequest(body) {
   if (tools.length) { req.tools = tools; const tc = convertToolChoice(body.tool_choice); if (tc) req.tool_choice = tc; }
   if (body.max_tokens) req[MAXTOK_PARAM] = Math.min(Number(body.max_tokens), MAX_OUT);
   if (req.stream) req.stream_options = { include_usage: true };
+  const effort = pickEffort(body.output_config?.effort, model); if (effort) req.reasoning_effort = effort;
   return req;
 }
 
 // ---------- OpenAI -> Anthropic ----------
+// OpenAI counts cached tokens inside the input; Anthropic (and the meter) keep them apart.
+function normUsage(u) {
+  const total = u?.prompt_tokens ?? u?.input_tokens ?? 0; const cr = Math.min(total, (u?.prompt_tokens_details || u?.input_tokens_details)?.cached_tokens || 0);
+  return { in: total - cr, cr, cw: 0, out: u?.completion_tokens ?? u?.output_tokens ?? 0 };
+}
+const anthUsage = (u) => ({ input_tokens: u.in, cache_read_input_tokens: u.cr, cache_creation_input_tokens: u.cw, output_tokens: u.out });
+const LIMIT_CODES = /subscription_sharing\w*usage_limit_exceeded/;
+// ChatGPT-plan refusals in one plain sentence; anything else keeps the provider's own words.
+function plainError(code, text) {
+  const t = `${code || ''} ${text || ''}`;
+  if (LIMIT_CODES.test(t)) return `ChatGPT usage limit reached (your plan's, or the one set for this app). Manage usage: ${USAGE_URL} . To go back to Claude type /connect claude`;
+  if (/subscription_sharing_user_not_eligible/.test(t)) return 'Your ChatGPT account or workspace does not allow plan usage in other apps. Use an OpenAI API key, or type /connect claude';
+  if (/subscription_sharing_(usage|user)_unavailable/.test(t)) return 'ChatGPT could not check your plan right now. Try again in a moment.';
+  return String(text || 'upstream error');
+}
 const STOP = { stop: 'end_turn', length: 'max_tokens', tool_calls: 'tool_use', content_filter: 'end_turn', function_call: 'tool_use' };
 function parseArgs(a) { try { return a ? JSON.parse(a) : {}; } catch { return {}; } }
 
@@ -149,7 +180,7 @@ function convertResponse(j, model) {
   return {
     id: j.id || rid('msg_'), type: 'message', role: 'assistant', model: j.model || model, content: content.length ? content : [{ type: 'text', text: '' }],
     stop_reason: hasTool ? 'tool_use' : STOP[ch.finish_reason] || 'end_turn', stop_sequence: null,
-    usage: { input_tokens: j.usage?.prompt_tokens || 0, output_tokens: j.usage?.completion_tokens || 0 },
+    usage: anthUsage(normUsage(j.usage)),
   };
 }
 
@@ -158,7 +189,7 @@ async function streamResponse(up, res, model, api = 'chat') {
   const send = (event, data) => res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   send('message_start', { type: 'message_start', message: { id: rid('msg_'), type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 } } });
   let idx = -1, open = null, finish = null, sawTool = false;
-  const usage = { in: 0, out: 0 };
+  let usage = { in: 0, cr: 0, cw: 0, out: 0 };
   const closeBlock = () => { if (open) { send('content_block_stop', { type: 'content_block_stop', index: idx }); open = null; } };
   const startBlock = (kind, block) => { closeBlock(); idx += 1; open = kind; send('content_block_start', { type: 'content_block_start', index: idx, content_block: block }); };
 
@@ -174,17 +205,17 @@ async function streamResponse(up, res, model, api = 'chat') {
     } else if (j.type === 'response.function_call_arguments.delta' && j.delta && open === 'tool') {
       send('content_block_delta', { type: 'content_block_delta', index: idx, delta: { type: 'input_json_delta', partial_json: j.delta } });
     } else if (j.type === 'response.completed' || j.type === 'response.incomplete') {
-      const u = j.response?.usage; if (u) { usage.in = u.input_tokens || usage.in; usage.out = u.output_tokens || usage.out; }
+      if (j.response?.usage) usage = normUsage(j.response.usage);
       if (j.response?.incomplete_details?.reason === 'max_output_tokens') finish = 'length';
     } else if (j.type === 'response.failed' || j.type === 'error') {
-      const msg = scrub(j.response?.error?.message || j.message || 'upstream error').slice(0, 300);
+      const er = j.response?.error || j.error || j; const msg = scrub(plainError(er.code, er.message)).slice(0, 300);
       if (open !== 'text') startBlock('text', { type: 'text', text: '' });
       send('content_block_delta', { type: 'content_block_delta', index: idx, delta: { type: 'text_delta', text: `[${msg}]` } });
     }
   };
   const handle = (j) => {
     if (api === 'responses') return handleResponses(j);
-    if (j.usage) { usage.in = j.usage.prompt_tokens || usage.in; usage.out = j.usage.completion_tokens || usage.out; }
+    if (j.usage) usage = normUsage(j.usage);
     const ch = j.choices?.[0];
     if (!ch) return;
     const d = ch.delta || {};
@@ -219,9 +250,10 @@ async function streamResponse(up, res, model, api = 'chat') {
   }
   if (idx < 0) startBlock('text', { type: 'text', text: '' });
   closeBlock();
-  send('message_delta', { type: 'message_delta', delta: { stop_reason: sawTool ? 'tool_use' : STOP[finish] || 'end_turn', stop_sequence: null }, usage: { output_tokens: usage.out } });
+  send('message_delta', { type: 'message_delta', delta: { stop_reason: sawTool ? 'tool_use' : STOP[finish] || 'end_turn', stop_sequence: null }, usage: anthUsage(usage) });
   send('message_stop', { type: 'message_stop' });
   res.end();
+  return usage;
 }
 
 // ---------- OpenAI Responses API ----------
@@ -250,7 +282,23 @@ function toResponses(oreq) {
     const tc = oreq.tool_choice; if (tc) r.tool_choice = typeof tc === 'string' ? tc : { type: 'function', name: tc.function.name };
   }
   if (oreq[MAXTOK_PARAM]) r.max_output_tokens = Math.max(16, oreq[MAXTOK_PARAM]);
+  if (oreq.reasoning_effort) r.reasoning = { effort: oreq.reasoning_effort };
   return r;
+}
+
+// ChatGPT-plan requests must always stream: for a caller that wants one JSON answer the stream is read to its end.
+async function collectResponse(up) {
+  let buf = '', done = null, failed = null; const dec = new TextDecoder();
+  for await (const c of up.body) {
+    buf += dec.decode(c, { stream: true }); let nl;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      const l = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1); if (!l.startsWith('data:')) continue;
+      let j; try { j = JSON.parse(l.slice(5)); } catch { continue; }
+      if (j.type === 'response.completed' || j.type === 'response.incomplete') done = j.response; else if (j.type === 'response.failed' || j.type === 'error') failed = j.response?.error || j.error || j;
+    }
+  }
+  if (!done) throw Object.assign(new Error(plainError(failed?.code, failed?.message || 'the answer ended early')), { status: LIMIT_CODES.test(failed?.code || '') ? 400 : 502 });
+  return done;
 }
 
 function convertResponsesResult(j, model) {
@@ -263,7 +311,7 @@ function convertResponsesResult(j, model) {
   return {
     id: j.id || rid('msg_'), type: 'message', role: 'assistant', model: j.model || model, content: content.length ? content : [{ type: 'text', text: '' }],
     stop_reason: hasTool ? 'tool_use' : j.incomplete_details?.reason === 'max_output_tokens' ? 'max_tokens' : 'end_turn', stop_sequence: null,
-    usage: { input_tokens: j.usage?.input_tokens || 0, output_tokens: j.usage?.output_tokens || 0 },
+    usage: anthUsage(normUsage(j.usage)),
   };
 }
 
@@ -296,6 +344,7 @@ function adaptBody(j, foreign) {
   return j;
 }
 async function passthrough(req, res, pathAndQuery, kind, key = KEY) {
+  const name = NAME, price = PRICE; // a switch may rewrite the route while this answer is still running
   const raw = await readRaw(req);
   const first = UP === ANTHROPIC; const foreign = kind !== 'login' && !first; // the own login always speaks to Anthropic itself
   const h = {}; for (const [k, v] of Object.entries(req.headers)) if (!HOP.has(k)) h[k] = v;
@@ -323,8 +372,19 @@ async function passthrough(req, res, pathAndQuery, kind, key = KEY) {
   if (isMsg) log(req.method, pathAndQuery.split('?')[0], via, model, '->', up.status);
   const oh = {}; up.headers.forEach((v, k) => { if (!HOP_RES.has(k)) oh[k] = v; });
   res.writeHead(up.status, oh);
-  if (up.body) for await (const c of up.body) res.write(c);
+  const counts = USAGE_FILE && isMsg && up.ok && !/count_tokens/.test(pathAndQuery); const paid = kind !== 'login' || via === 'login->key';
+  const t = counts && paid ? meter.tap(/json/.test(up.headers.get('content-type') || '')) : null;
+  if (up.body) for await (const c of up.body) { t?.feed(c); res.write(c); }
   res.end();
+  try { // counting must never break an answer
+    if (t) meter.add(USAGE_FILE, { name, model, u: t.end(), price });
+    else if (counts) { const lim = planLimits(up.headers); if (lim) meter.setLimits(USAGE_FILE, lim); }
+  } catch (e) { log('usage not saved:', e.message); }
+}
+// Anthropic reports how much of a Claude plan is used in the answer's headers.
+function planLimits(h) {
+  const one = (w) => { const v = h.get(`anthropic-ratelimit-unified-${w}-utilization`); return v === null || v === '' || Number.isNaN(Number(v)) ? null : { used: Number(v), reset: Number(h.get(`anthropic-ratelimit-unified-${w}-reset`)) || 0 }; };
+  const a = one('5h'), b = one('7d'); return a || b ? { h5: a, d7: b } : null;
 }
 
 // ---------- HTTP ----------
@@ -368,22 +428,33 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname === '/v1/messages') {
       const body = await readBody(req);
-      const oreq = buildRequest(body);
-      const send = (api) => pfetch(`${UP}/${api === 'responses' ? 'responses' : 'chat/completions'}`, { method: 'POST', headers: upHeaders(), body: JSON.stringify(api === 'responses' ? toResponses(oreq) : oreq) });
-      let api = RESP_MODELS.has(oreq.model) ? 'responses' : 'chat';
-      let up = await send(api);
-      if (!up.ok) {
-        const text = await up.text();
-        if (api === 'chat' && wantsResponses(up.status, text)) { RESP_MODELS.add(oreq.model); api = 'responses'; up = await send(api); }
-        if (!up.ok) { log('POST /v1/messages', oreq.model, api, 'stream=' + oreq.stream, '->', up.status); return sendError(res, up.status, up.bodyUsed ? text : await up.text()); }
+      const base = UP, name = NAME, price = PRICE, oauth = OAUTH, key = KEY; // the route may change while this request is running
+      const oreq = buildRequest(body); const wantStream = oreq.stream; const dropped = new Set();
+      let token = oauth ? await accessToken(CHATGPT_FILE) : key;
+      const send = (api) => {
+        const b = api === 'responses' ? toResponses(oreq) : oreq; if (oauth) b.stream = true; for (const k of dropped) delete b[k];
+        return pfetch(`${base}/${api === 'responses' ? 'responses' : 'chat/completions'}`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(b) });
+      };
+      let api = oauth || RESP_MODELS.has(oreq.model) ? 'responses' : 'chat'; let up, text = '', renewed = false;
+      for (let tries = 0; tries < 6; tries++) { // each round repairs one known refusal; anything else is reported
+        up = await send(api); if (up.ok) break; text = await up.text();
+        if (api === 'chat' && wantsResponses(up.status, text)) { RESP_MODELS.add(oreq.model); api = 'responses'; continue; }
+        if (up.status === 400 && oreq.reasoning_effort && /reasoning|effort/i.test(text)) { NO_EFFORT.add(oreq.model); delete oreq.reasoning_effort; continue; }
+        if (oauth && up.status === 401 && !renewed) { renewed = true; token = await accessToken(CHATGPT_FILE, { rejected: token }); continue; }
+        if (oauth && up.status === 400) { let e = {}; try { e = JSON.parse(text).error || {}; } catch { /* not JSON */ } const k = String(e.param || '').split(/[.[]/)[0]; if (k && !dropped.has(k) && !['model', 'input', 'tools', 'instructions', 'store', 'stream'].includes(k)) { dropped.add(k); continue; } }
+        break;
       }
-      log('POST /v1/messages', oreq.model, api, 'stream=' + oreq.stream, '->', up.status);
-      if (oreq.stream) return await streamResponse(up, res, oreq.model, api);
-      return sendJson(res, 200, api === 'responses' ? convertResponsesResult(await up.json(), oreq.model) : convertResponse(await up.json(), oreq.model));
+      log('POST /v1/messages', oreq.model, api, 'stream=' + wantStream, oreq.reasoning_effort ? `effort=${oreq.reasoning_effort}` : 'effort=-', '->', up.status);
+      if (!up.ok) { let code = ''; try { code = JSON.parse(text).error?.code || ''; } catch { /* not JSON */ } const msg = oauth ? plainError(code, text) : text; return sendError(res, oauth && LIMIT_CODES.test(code) ? 400 : up.status /* a used-up plan is not worth retrying */, String(msg).split(token).join('***')); }
+      let u;
+      if (wantStream) u = await streamResponse(up, res, oreq.model, api);
+      else { const j = oauth ? await collectResponse(up) : await up.json(); u = normUsage(j.usage); sendJson(res, 200, api === 'responses' ? convertResponsesResult(j, oreq.model) : convertResponse(j, oreq.model)); }
+      try { meter.add(USAGE_FILE, { name, model: oreq.model, u, price: oauth ? null : price }); } catch (e) { log('usage not saved:', e.message); }
+      return;
     }
     sendError(res, 404, `no such path: ${url.pathname}`);
   } catch (e) {
-    if (!res.headersSent) sendError(res, 502, `bridge error: ${e.message}`); else res.end();
+    if (!res.headersSent) sendError(res, e.status || 502, OAUTH ? e.message : `bridge error: ${e.message}`); else res.end();
   }
 });
 server.listen(PORT, '127.0.0.1', () => log(`codetor-bridge ready 127.0.0.1:${PORT} -> ${ROUTE_FILE ? 'router' : new URL(UP).host}`));

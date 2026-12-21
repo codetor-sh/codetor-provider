@@ -12,13 +12,16 @@ import { spawnSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { readCatalogSync, refreshCatalog, deriveProviders, modelList, defaultModel, matchScore } from './catalog.mjs';
 import { pfetch, hasProxy, localNoProxy } from './net.mjs';
+import * as chatgpt from './chatgpt.mjs';
+import { BASES, running, localModels, loadedContext } from './local.mjs';
+import * as usage from './usage.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
 const CFG_DIR = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const SETTINGS = path.join(CFG_DIR, 'settings.json');
 const DATA = process.env.CONNECT_DATA_DIR || path.join(CFG_DIR, 'connect');
-const F = { keys: path.join(DATA, 'keys.json'), state: path.join(DATA, 'state.json'), bridge: path.join(DATA, 'bridge.json'), log: path.join(DATA, 'bridge.log'), pending: path.join(DATA, 'pending.json'), recent: path.join(DATA, 'model.json'), scrub: path.join(DATA, 'scrub.json'), blank: path.join(DATA, 'blank.json'), live: path.join(DATA, 'live.json'), route: path.join(DATA, 'route.json'), update: path.join(DATA, 'update.json'), opts: path.join(DATA, 'options.json'), backup: path.join(CFG_DIR, 'settings.json.connect.bak') };
+const F = { keys: path.join(DATA, 'keys.json'), state: path.join(DATA, 'state.json'), bridge: path.join(DATA, 'bridge.json'), log: path.join(DATA, 'bridge.log'), pending: path.join(DATA, 'pending.json'), recent: path.join(DATA, 'model.json'), scrub: path.join(DATA, 'scrub.json'), blank: path.join(DATA, 'blank.json'), live: path.join(DATA, 'live.json'), route: path.join(DATA, 'route.json'), chatgpt: path.join(DATA, 'chatgpt.json'), usage: path.join(DATA, 'usage.json'), update: path.join(DATA, 'update.json'), opts: path.join(DATA, 'options.json'), backup: path.join(CFG_DIR, 'settings.json.connect.bak') };
 const PRESETS = process.env.CONNECT_PRESETS || path.join(ROOT, 'providers.json');
 const CATALOG_FILE = process.env.CONNECT_CATALOG || path.join(DATA, 'models.json');
 const BRIDGE_JS = process.env.CONNECT_BRIDGE || path.join(ROOT, 'bridge', 'codetor-bridge.mjs');
@@ -31,7 +34,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- providers ----------
 let _P = null; // derived list: hand-tested presets + the models.dev catalogue (OpenCode's source), cached on disk
-const providers = () => _P ?? (_P = deriveProviders(readCatalogSync(CATALOG_FILE), readJson(PRESETS, { providers: [] }).providers));
+// ChatGPT sign-in stays hidden until it has been tried with a real account and the repository has the open-source licence OpenAI's flow asks for.
+const CHATGPT_ON = process.env.CONNECT_CHATGPT === '1';
+const providers = () => _P ?? (_P = deriveProviders(readCatalogSync(CATALOG_FILE), readJson(PRESETS, { providers: [] }).providers.filter((p) => !p.oauth || CHATGPT_ON)));
 async function ensureCatalog(force = false) { const r = await refreshCatalog(CATALOG_FILE, { force }); if (r.ok && !r.cached) _P = null; return r; }
 function findPreset(q) {
   const list = providers(); if (!q) return null; const s = String(q).trim().toLowerCase();
@@ -45,7 +50,28 @@ const getKey = (name) => readJson(F.keys, {})[name] || '';
 const putKey = (name, key) => { const d = readJson(F.keys, {}); d[name] = key; writeJson(F.keys, d); };
 // like OpenCode: a provider also counts as connected when one of its env vars (e.g. GROQ_API_KEY) is set
 const envKey = (p) => { for (const n of p?.keyEnv || []) if (process.env[n]) return { key: process.env[n], from: n }; return null; };
-const keyOf = (p, name) => getKey(name) || envKey(p)?.key || '';
+// ChatGPT signs in instead of using a key, and a server on this computer needs neither
+const keyOf = (p, name) => (p?.oauth ? (chatgpt.signedIn(F.chatgpt) ? 'signed-in' : '') : p?.local ? 'local' : getKey(name) || envKey(p)?.key || '');
+// Providers whose model list is not in the catalogue: the account's own list (ChatGPT) or what is installed here (Ollama, LM Studio).
+async function ownRows(p) {
+  if (p?.local) return localModels(p.local); if (!p?.oauth) return null;
+  const all = readJson(F.live, {}); const c = all[p.name], who = chatgpt.account(F.chatgpt);
+  if (c?.rows?.length && c.who === who && Date.now() - c.ts < LIVE_TTL) return c.rows;
+  try { const rows = await chatgpt.models(F.chatgpt); if (rows.length) writeJson(F.live, { ...all, [p.name]: { ts: Date.now(), who, rows } }); return rows; } catch (e) { if (c?.rows?.length && c.who === who && !e.status) return c.rows; throw e; }
+}
+const sameModel = (a, b) => a.provider === b.provider && a.model === b.model;
+function cmdFav() { // the model in use becomes a favourite, or stops being one
+  const st = readJson(F.state, {}), rt = readJson(F.route, null); if (!st.name || !rt?.model) return console.log('Pick a model with /connect first, then type /connect fav to keep it as a favourite.');
+  const d = readJson(F.recent, {}); const x = { provider: st.name, model: rt.model }; const list = d.favorites || []; const had = list.some((f) => sameModel(f, x));
+  writeJson(F.recent, { ...d, favorites: had ? list.filter((f) => !sameModel(f, x)) : [...list, x] });
+  console.log(had ? `Removed from favourites: ${x.model}` : `★ Favourite: ${x.model} (${x.provider}). /connect next switches between your favourites.`);
+}
+async function cmdNext() { // one command walks through the favourites; Claude is always the last stop
+  const list = (readJson(F.recent, {}).favorites || []).filter((f) => keyOf(findPreset(f.provider), f.provider)); if (!list.length) return console.log('No favourites yet. While a model is in use, type /connect fav to add it.');
+  const st = readJson(F.state, {}), rt = readJson(F.route, null); const own = !st.name || rt?.kind === 'login';
+  const i = own ? -1 : list.findIndex((f) => sameModel(f, { provider: st.name, model: rt?.model })); const n = list[i + 1];
+  await cmdUse(n && (own || i >= 0) ? [n.provider, n.model] : own || i < 0 ? [list[0].provider, list[0].model] : ['claude']);
+}
 function recordRecent(name, model) { const d = readJson(F.recent, { recent: [] }); writeJson(F.recent, { ...d, recent: [{ provider: name, model }, ...(d.recent || []).filter((r) => !(r.provider === name && r.model === model))].slice(0, 10) }); }
 
 // ---------- network ----------
@@ -53,9 +79,9 @@ const headers = (key, auth) => ({ 'content-type': 'application/json', 'anthropic
 const scrub = (s, ...secrets) => secrets.filter(Boolean).reduce((t, k) => t.split(k).join('***'), String(s));
 // Claude Code always sends tools: a model or endpoint that refuses them must fail here, not on the user's first message.
 const PROBE_TOOL = { name: 'ping', description: 'Connection check', input_schema: { type: 'object', properties: {} } };
-async function probe(url, key, model, auth) {
+async function probe(url, key, model, auth, wait = 40000) {
   try {
-    const r = await pfetch(`${url.replace(/\/+$/, '')}/v1/messages`, { method: 'POST', headers: headers(key, auth), body: JSON.stringify({ model: model.replace(/\[.*$/, ''), max_tokens: 64, tools: [PROBE_TOOL], messages: [{ role: 'user', content: 'ping' }] }), signal: AbortSignal.timeout(40000) });
+    const r = await pfetch(`${url.replace(/\/+$/, '')}/v1/messages`, { method: 'POST', headers: headers(key, auth), body: JSON.stringify({ model: model.replace(/\[.*$/, ''), max_tokens: 64, tools: [PROBE_TOOL], messages: [{ role: 'user', content: 'ping' }] }), signal: AbortSignal.timeout(wait) });
     return { status: r.status, body: scrub((await r.text()).slice(0, 300), key) };
   } catch (e) { return { status: 0, body: scrub(e.message, key) }; }
 }
@@ -76,7 +102,7 @@ const val = (v) => (v === undefined || v === null || v === '' ? null : v);
 function blankKey(env, k) { env[k] = ''; const b = readJson(F.blank, []); if (!b.includes(k)) writeJson(F.blank, [...b, k]); }
 const release = (env, k) => { if (val(env[k]) !== null) blankKey(env, k); };
 const SETTLE_MS = Number(process.env.CONNECT_SETTLE_MS ?? 8000);
-function settleSoon() { if (SETTLE_MS && readJson(F.blank, null)) try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'settle'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* the next launch cleans up */ } }
+function settleSoon() { if (SETTLE_MS && readJson(F.blank, null)) try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'clean-blanks'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* the next launch cleans up */ } }
 function cleanBlanks() {
   const b = readJson(F.blank, null); if (!b) return;
   const cfg = readJson(SETTINGS, {}); let n = 0;
@@ -268,7 +294,7 @@ async function cmdHookKey() { // stdin: Claude Code hook JSON ({prompt: "..."}).
   if (readJson(F.bridge, null) && !(await bridgeAlive())) spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'ensure'], { stdio: 'ignore', timeout: 15000, windowsHide: true });
   let prompt = ''; try { prompt = String(JSON.parse(raw).prompt || ''); } catch { return; }
   // going back must work even when the current provider cannot answer (no credit, limit, offline): handled here, before any model
-  const quick = prompt.trim().match(/^\/(?:connect:)?connect\s+(claude|off|status)$/i);
+  const quick = prompt.trim().match(/^\/(?:connect:)?connect\s+(claude|off|status|usage|fav|next)$/i);
   if (quick) {
     const a = quick[1].toLowerCase(); const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...(a === 'claude' ? ['use', 'claude'] : [a])], { encoding: 'utf8', timeout: 60000 });
     console.log(JSON.stringify({ decision: 'block', reason: `${r.stdout || ''}${r.stderr || ''}`.trim() || 'Done.' })); return;
@@ -321,11 +347,39 @@ async function cmdSearch(q) {
 }
 function cmdRecent() { const d = readJson(F.recent, { recent: [] }); if (!d.recent?.length) return console.log('No recent models yet.'); d.recent.slice(0, 5).forEach((r) => console.log(`${r.provider} | ${r.model}`)); }
 async function cmdRefresh(arg) { await checkUpdate(arg === 'force'); const r = await ensureCatalog(arg === 'force'); console.log(r.ok ? (r.cached ? 'Catalogue is fresh (under an hour old).' : 'Catalogue updated.') : `Catalogue not updated (${r.reason}).`); }
-async function cmdForget(q) {
+async function cmdLogin(q) {
+  if (findPreset(q || 'chatgpt')?.oauth !== 'chatgpt') die('Only ChatGPT has a sign-in. Other providers use a key: /connect-key <key>');
+  const tty = process.stdout.isTTY; if (tty) console.log('Opening your browser to sign in with ChatGPT…');
+  try { const r = await chatgpt.login(F.chatgpt, { onUrl: (u) => { if (tty) console.log(`If it does not open, visit:\n${u}`); }, ...(process.env.CONNECT_NO_BROWSER || (tty && process.env.SSH_CONNECTION) ? { browser: null } : {}) }); console.log(`OK: signed in with ChatGPT${r.email ? ` (${r.email})` : ''}.`); } catch (e) { die(e.message); }
+}
+const tok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
+function limitText() {
+  const l = usage.load(F.usage).limits; if (!l) return ''; const now = Date.now() / 1000;
+  const one = (x, label) => (x && (!x.reset || x.reset > now) ? `${label} ${Math.round(x.used * 100)}% used${x.reset ? `, resets ${new Date(x.reset * 1000).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}` : ''}` : '');
+  return [one(l.h5, '5 hours:'), one(l.d7, 'week:')].filter(Boolean).join('  ·  ');
+}
+function cmdUsage() {
+  const days = usage.load(F.usage).days || {}; const keys = Object.keys(days).sort(); const sum = {};
+  for (const d of keys) for (const [k, r] of Object.entries(days[d])) { const x = (sum[k] ??= { n: 0, t: 0, out: 0, cost: 0, priced: true, today: 0 }); x.n += r.n; x.t += r.in + r.cr + r.cw; x.out += r.out; x.cost += r.cost; x.priced &&= r.priced; if (d === usage.today()) x.today += r.cost; }
+  const rows = Object.entries(sum).sort((a, b) => b[1].cost - a[1].cost || b[1].t - a[1].t);
+  if (!rows.length) console.log('No usage recorded yet. Requests to other providers are counted from now on.');
+  else {
+    console.log(`Usage since ${keys[0]} (estimated from list prices):`);
+    for (const [k, x] of rows) { const [name, model] = k.split('\t'); const p = findPreset(name); console.log(`  ${model} · ${name}: ${x.n} requests, ${tok(x.t)} in, ${tok(x.out)} out, ${p?.oauth ? 'in your ChatGPT plan' : p?.local ? 'free' : x.priced ? `${usage.money(x.cost)} (today ${usage.money(x.today)})` : 'price unknown'}`); }
+    console.log(`  Total: ${usage.money(rows.reduce((a, [, x]) => a + x.cost, 0))}, today ${usage.money(usage.spentToday(F.usage))}${rows.some(([k, x]) => !x.priced && !findPreset(k.split('\t')[0])?.oauth && !findPreset(k.split('\t')[0])?.local) ? ', without the models whose price is unknown' : ''}. The provider's own bill is what counts.`);
+  }
+  const l = limitText(); if (l) console.log(`Claude plan: ${l}`);
+  if (chatgpt.signedIn(F.chatgpt)) console.log(`ChatGPT plan: ${chatgpt.USAGE_URL}`);
+}
+async function cmdForget(q, more) {
   const keys = readJson(F.keys, {});
   if (!q) die('Usage: forget <provider> | forget all');
-  if (q === 'all') { const n = Object.keys(keys).length; writeJson(F.keys, {}); await cmdOff(); console.log(`Deleted ${n} key(s). Claude Code is back on your own account.`); return; }
+  if (q === 'all') { const n = Object.keys(keys).length; writeJson(F.keys, {}); await chatgpt.logout(F.chatgpt, { all: true }); await cmdOff(); console.log(`Deleted ${n} key(s). Claude Code is back on your own account.`); return; }
   const p = findPreset(q); const name = p ? p.name : q;
+  if (p?.oauth) {
+    const was = readJson(F.route, null)?.oauth; if (was) await cmdOff(); const r = await chatgpt.logout(F.chatgpt, { all: more === 'all' });
+    return console.log(r.had ? `Signed out of ChatGPT.${r.revoked ? '' : ' OpenAI could not be reached to confirm it: you can also remove "codetor connect" in ChatGPT Settings.'}` : 'You are not signed in to ChatGPT.');
+  }
   if (!(name in keys)) { console.log(`No stored key for ${name}.`); return; }
   const active = readJson(F.state, {}).name === name; delete keys[name]; writeJson(F.keys, keys);
   if (active) await cmdOff();
@@ -350,6 +404,7 @@ async function cmdModels(q, ...more) {
   await ensureCatalog();
   const p = findPreset(q); if (!p) die('No such provider.');
   const showAll = more.includes('--all'); const query = more.filter((a) => !a.startsWith('--')).join(' ');
+  if (p.oauth || p.local) { if (!keyOf(p, p.name)) die('NOT_SIGNED_IN: run login chatgpt first'); let rows; try { rows = await ownRows(p); } catch (e) { die(e.message); } return rows.forEach((r) => console.log(`${r.id}  ${r.name}${r.ctx ? `  ${Math.round(r.ctx / 1000)}k ctx` : ''}`)); }
   const ml = modelList(p, { all: showAll, live: await liveIds(p) });
   const def = p.model || (ml ? defaultModel(ml.rows) : '');
   if (def) console.log(`RECOMMENDED: ${def}`);
@@ -373,22 +428,28 @@ async function cmdUse(args) {
   const q = args[0]; if (!q) die('Usage: use <provider> [model] [--url URL | --openai URL]');
   let model = '', urlArg = '', openai = '';
   for (let i = 1; i < args.length; i++) { if (args[i] === '--url') urlArg = args[++i] || ''; else if (args[i] === '--openai') openai = args[++i] || ''; else model = args[i]; }
-  let route, name, extra = {}, probeModel = '';
+  let route, name, extra = {}, probeModel = '', isLocal = '';
   if (isOwnClaude(q)) { // the user's own Claude account (/login): no key, requests pass through untouched
     name = LOGIN_NAME; route = { kind: 'login', name, fallbackKey: fallbackKey() };
   } else {
     const p = findPreset(q); name = p ? p.name : q;
-    const url = urlArg || (p?.base_url ?? ''); const auth = p?.auth || 'bearer'; model = model || p?.model || (p && modelList(p) ? defaultModel(modelList(p).rows) : '');
-    const upstream = openai || p?.bridge?.upstream || '';
+    const url = urlArg || (p?.base_url ?? ''); const auth = p?.auth || 'bearer'; let own = null; if (p && keyOf(p, name)) try { own = await ownRows(p); } catch (e) { die(e.message); }
+    if (own && !own.length) die(p.local ? `No model that can use tools is installed in ${p.name}. Install one first, for example: ollama pull qwen3` : `${name} offers no models for this account.`);
+    model = model || p?.model || (own ? own[0].id : p && modelList(p) ? defaultModel(modelList(p).rows) : '');
+    const upstream = openai || (p?.local ? `${BASES[p.local]()}/v1` : p?.oauth ? chatgpt.RESOURCE : p?.bridge?.upstream) || '';
+    const info = own?.find((r) => r.id === model); const cat = p?.models?.[model.replace(/\[1m\]$/, '')];
+    isLocal = p?.local || '';
     if (!url && auth !== 'api_key' && !upstream) die('A URL is required: --url https://... (Anthropic format) or --openai https://... (OpenAI format)');
-    const key = keyOf(p, name); if (!key) die(`NO_KEY: no key for ${name}. The user must enter it: run pending "${name}", then the user types /connect-key <key>`);
+    const key = keyOf(p, name); if (!key && p?.oauth) die('NOT_SIGNED_IN: the user is not signed in to ChatGPT. Run: login chatgpt (it opens the browser)');
+    if (!key) die(`NO_KEY: no key for ${name}. The user must enter it: run pending "${name}", then the user types /connect-key <key>`);
     if (upstream && !model) die(`A model name is required: use "${name}" <model>`);
     if (url && !upstream && !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost))/.test(url)) die('The URL must start with https://.');
-    route = upstream ? { kind: 'openai', name, upstream, key, model } : { kind: 'anthropic', name, upstream: url || 'https://api.anthropic.com', key, auth, model, small: p?.small_model || '' };
+    const about = { efforts: info?.efforts || cat?.reasoning_options?.find((o) => o.type === 'effort')?.values || [], price: p?.local || p?.oauth ? null : cat?.cost || null };
+    route = upstream ? { kind: 'openai', name, upstream, key: p?.oauth ? '' : key, ...(p?.oauth ? { oauth: p.oauth } : {}), model, ...about } : { kind: 'anthropic', name, upstream: url || 'https://api.anthropic.com', key, auth, model, small: p?.small_model || '', price: about.price };
     // Anthropic itself with an API key: the Claude model stays the one chosen with /model (the catalogue model is used for the check only)
     if (route.upstream === 'https://api.anthropic.com') { probeModel = model; route.model = ''; }
     // Claude Code sizes its context for a Claude model: a provider with a smaller window gets its own compaction limit
-    const win = p?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW || (p?.models?.[model]?.limit?.context ? String(Math.floor(p.models[model].limit.context * 0.75)) : '');
+    const ctx = info?.ctx || p?.models?.[model]?.limit?.context; const win = p?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW || (ctx ? String(Math.floor(ctx * 0.75)) : '');
     if (win && route.upstream !== 'https://api.anthropic.com') extra.CLAUDE_CODE_AUTO_COMPACT_WINDOW = win;
   }
   // the working route stays in place until the new one has passed its check
@@ -396,7 +457,7 @@ async function cmdUse(args) {
   const b = await routerStart();
   if (route.kind !== 'login') {
     writeJson(F.route, route);
-    const r = await probe(routerUrl(b), 'local', route.model || probeModel || 'claude-haiku-4-5', 'bearer');
+    const r = await probe(routerUrl(b), 'local', route.model || probeModel || 'claude-haiku-4-5', 'bearer', isLocal ? 240000 : 40000);
     if (r.status !== 200) { if (oldRoute) writeJson(F.route, oldRoute); else try { fs.unlinkSync(F.route); } catch { /* */ } if (!readJson(F.state, null)) await bridgeStop(); die(`Check failed: HTTP ${r.status} ${scrub(r.body, route.key)}\nNothing was changed.`); }
   } else writeJson(F.route, route);
   // behind a proxy Claude Code would send even 127.0.0.1 through it: exempt this computer
@@ -408,6 +469,8 @@ async function cmdUse(args) {
   if (route.kind === 'login') { console.log(`OK: ${name}. The conversation continues in the same window.${route.fallbackKey ? ' When the plan limit is reached, the stored Anthropic API key takes over.' : ''}`); if (model) console.log(`Note: to pick a Claude model, type /model in Claude Code (requested: ${model}).`); }
   else console.log(`OK: ${name}${route.model ? ` (model: ${route.model})` : ''} — check passed. The conversation continues in the same window.`);
   if (probeModel !== '' || route.upstream === 'https://api.anthropic.com') console.log('The Claude model is the one picked with /model; usage is billed to your API key.');
+  if (route.oauth) { const o = readJson(F.opts, {}); if (!o.toldPlan) { writeJson(F.opts, { ...o, toldPlan: true }); console.log(`You're using your ChatGPT plan. Manage usage: ${chatgpt.USAGE_URL}`); } }
+  if (isLocal) { const got = await loadedContext(isLocal, route.model); if (got && got < 32000) console.log(`WARNING: Ollama loaded this model with room for only ${got} tokens; Claude Code needs at least 32000. Set OLLAMA_CONTEXT_LENGTH=64000 for Ollama and restart it, or answers will be wrong.`); }
   if (route.kind === 'login' && !signedIn) console.log('Note: no Claude sign-in was found on this computer. Type /login to sign in.');
   if (route.kind === 'login' && strayKey()) console.log(STRAY_NOTE);
   console.log('Full reset to plain Claude Code: off');
@@ -440,8 +503,9 @@ async function cmdStatus() {
   if (strayKey()) console.log(STRAY_NOTE);
   if (!st) return console.log('Active: plain Claude Code (your own login). No provider configured.');
   console.log(`Active: ${st.name}`);
+  if (r?.kind === 'login' && limitText()) console.log(`  plan   : ${limitText()}`);
   if (r?.kind === 'login') console.log(`  goes to: Anthropic with your own login${r.fallbackKey ? ' (API key takes over at the plan limit)' : ''}`);
-  else if (r) { console.log(`  goes to: ${host(r.upstream)}`); console.log(`  model  : ${r.model || '(the Claude model picked with /model)'}`); }
+  else if (r) { console.log(`  goes to: ${host(r.upstream)}`); console.log(`  model  : ${r.model || '(the Claude model picked with /model)'}`); if (r.efforts?.length) console.log(`  effort : follows /effort (${r.efforts.join(', ')})`); const c = r.price ? usage.spentToday(F.usage, r.name) : 0; if (r.price) console.log(`  today  : about ${usage.money(c)}`); }
   const b = readJson(F.bridge, null); if (b) console.log(`  router : ${await bridgeAlive() ? `running (port ${b.port})` : 'STOPPED → ensure'}`);
 }
 
@@ -516,23 +580,27 @@ async function cmdJson(what, q) {
   }
   if (what === 'now') { // what the band above the prompt shows
     const st = readJson(F.state, {}); const rt = readJson(F.route, null);
-    return console.log(JSON.stringify({ name: st.name || '', model: rt?.model || '', own: !st.name || rt?.kind === 'login', paid: rt?.upstream === 'https://api.anthropic.com' && rt?.kind === 'anthropic', stray: strayKey(), update: updateAvailable() }));
+    return console.log(JSON.stringify({ name: st.name || '', model: rt?.model || '', own: !st.name || rt?.kind === 'login', paid: rt?.upstream === 'https://api.anthropic.com' && rt?.kind === 'anthropic', stray: strayKey(), plan: rt?.oauth || '', spent: rt?.price && rt.kind !== 'login' ? usage.money(usage.spentToday(F.usage, rt.name)) : '', update: updateAvailable() }));
   }
   if (what === 'providers') {
     const keys = readJson(F.keys, {}); const st = readJson(F.state, {});
-    const out = providers().map((x, i) => ({ n: i + 1, name: x.name, id: x.id || '', popular: x._rank < 100, hasKey: !!(keys[x.name] || envKey(x)), free: !!(x.freeCount || /free/i.test(x.tier || '')), tested: /^works/.test(x.status || ''), active: st.name === x.name }));
+    const here = await running();
+    const out = providers().map((x, i) => ({ x, i })).filter(({ x }) => !x.local || here.has(x.local)).map(({ x, i }) => ({ n: i + 1, oauth: !!x.oauth, local: !!x.local, who: x.oauth ? chatgpt.account(F.chatgpt) : '', name: x.name, id: x.id || '', popular: x._rank < 100, hasKey: !!keyOf(x, x.name), free: !!(x.freeCount || /free/i.test(x.tier || '')), tested: /^works/.test(x.status || ''), active: st.name === x.name }));
     const rt = readJson(F.route, null); const routed = !!(st.name && readJson(F.bridge, null)?.router);
-    const recent = (readJson(F.recent, { recent: [] }).recent || []).filter((x) => keys[x.provider]).slice(0, 3);
-    return console.log(JSON.stringify({ active: st.name || '', model: rt?.model || '', own: !st.name || rt?.kind === 'login', routed, recent, canFallback: !!keys['Anthropic (your own API key)'], fallback: !!readJson(F.opts, {}).fallback, partial, providers: out }));
+    const usable = (f) => { const p = findPreset(f.provider); return p?.local ? here.has(p.local) : !!keyOf(p, f.provider); };
+    const favorites = (readJson(F.recent, {}).favorites || []).filter(usable).slice(0, 5);
+    const recent = (readJson(F.recent, { recent: [] }).recent || []).filter((x) => usable(x) && !favorites.some((f) => sameModel(f, x))).slice(0, 3);
+    return console.log(JSON.stringify({ active: st.name || '', model: rt?.model || '', own: !st.name || rt?.kind === 'login', routed, recent, favorites, canFallback: !!keys['Anthropic (your own API key)'], fallback: !!readJson(F.opts, {}).fallback, partial, providers: out }));
   }
   if (what === 'models') {
     const p = findPreset(q); if (!p) die('No such provider.');
+    if (p.oauth || p.local) { let r = []; try { r = keyOf(p, p.name) ? await ownRows(p) : []; } catch (e) { die(e.message); } return console.log(JSON.stringify({ provider: p.name, def: r[0]?.id || '', hasKey: !!keyOf(p, p.name), rows: r.map(({ id, name, free, ctx }) => ({ id, name, free, ctx })) })); }
     const ml = modelList(p, { live: await liveIds(p) }); const def = p.model || (ml ? defaultModel(ml.rows) : '');
     if (p.auth === 'api_key' && !p.base_url && !p.bridge) return console.log(JSON.stringify({ provider: p.name, def: '', hasKey: !!keyOf(p, p.name), rows: [] }));
     const rows = ml ? ml.rows.map((r) => ({ id: r.id, name: r.name, free: r.free, ctx: r.ctx })) : [];
     return console.log(JSON.stringify({ provider: p.name, def, hasKey: !!keyOf(p, p.name), rows }));
   }
-  die('Usage: json providers | json models <provider>');
+  die('Usage: json now | json providers | json models <provider>');
 }
 
 const HELP = `connect — point Claude Code at another model/provider (in Claude Code: /connect)
@@ -542,7 +610,7 @@ const [cmd, ...rest] = process.argv.slice(2);
 try {
   switch (cmd) {
     case 'list': await cmdList(rest[0]); break;
-    case 'forget': await cmdForget(rest[0]); break;
+    case 'forget': await cmdForget(rest[0], rest[1]); break;
     case 'keys': await cmdKeys(); break;
     case 'models': await cmdModels(rest[0], ...rest.slice(1)); break;
     case 'json': await cmdJson(rest[0], rest.slice(1).join(' ')); break;
@@ -554,7 +622,11 @@ try {
     case 'pending': cmdPending(rest[0], rest[1]); break;
     case 'hook-key': await cmdHookKey(); break;
     case 'scrub': await cmdScrub(rest[0]); break;
-    case 'settle': await new Promise((r) => setTimeout(r, SETTLE_MS)); cleanBlanks(); break;
+    case 'clean-blanks': await sleep(SETTLE_MS); cleanBlanks(); break;
+    case 'login': await cmdLogin(rest[0]); break;
+    case 'usage': cmdUsage(); break;
+    case 'fav': cmdFav(); break;
+    case 'next': await cmdNext(); break;
     case 'cleanup': await cmdCleanup(); break;
     case 'update-check': await cmdUpdateCheck(); break;
     case 'repair': cmdRepair(); break;
