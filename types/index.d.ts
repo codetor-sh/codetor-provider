@@ -15,6 +15,7 @@ export type DialogState = {
   fallback: boolean;
   provider: string;
   models: ModelRow[];
+  page?: number;
   def: string;
   note: string;
 };

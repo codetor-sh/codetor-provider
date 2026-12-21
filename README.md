@@ -36,7 +36,7 @@ Prefer to stay inside Claude Code? Type these two lines instead, then restart it
 1. Type `/connect`.
 2. Pick a provider (arrow keys, or type to search).
 3. First time only: paste that provider's API key into the key field. It is stored on your computer and never enters the chat.
-4. Pick a model. Your next message goes to it — same conversation, same history.
+4. Pick a model: the newest are on top, type to search (for example `astra`), or open the next page with "more models". Your next message goes to it — same conversation, same history.
 
 | You want to | Type |
 |---|---|

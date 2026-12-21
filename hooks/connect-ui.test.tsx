@@ -205,3 +205,15 @@ test('typed forms run without the model: provider + model, forget; free text sti
   expect(calls).toEqual(['use DeepSeek deepseek-flash', 'forget deepseek']); expect(passed).toBe(0)
   await $.command.run({ command: 'connect', args: 'the cheapest gemini model' }); expect(passed).toBe(1)
 })
+
+test('a long model list: every model can be reached page by page, and search looks at all of them', async ($, on) => {
+  const rows = Array.from({ length: 30 }, (_, i) => ({ id: `m-${i}`, name: i === 25 ? 'GPT Astra' : `Model ${i}`, free: false, ctx: 1 }))
+  on('process.run', (_, e: any) => { const a = e.argv.slice(2).join(' '); return { value: { exitCode: 0, stdout: a === 'json providers' ? JSON.stringify(PROVIDERS) : a.startsWith('json models') ? JSON.stringify({ provider: 'DeepSeek', def: 'm-0', hasKey: true, rows }) : '{}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  on('ui.open', () => ({ value: { isPlaced: true } })); on('ui.focus', () => ({ value: undefined })); on('ui.close', () => ({ value: undefined })); on('ui.log', () => ({ value: undefined }))
+  await $.command.run({ command: 'connect' }); const ui = await $.ui.mount(PANE('terminal')); await ui.press({ key: 'p:DeepSeek' })
+  expect(await ui.find({ type: 'Button', key: 'm:m-25' })).toBeUndefined(); expect(await ui.find({ type: 'Text', text: /18 more models/ })).toBeTruthy()
+  await ui.press({ key: 'm:more' }); await ui.press({ key: 'm:more' }); expect(await ui.find({ type: 'Button', key: 'm:m-25' })).toBeTruthy()
+  await ui.press({ key: 'm:more' }); expect(await ui.find({ type: 'Button', key: 'm:m-0' })).toBeTruthy()
+  await ui.input({ key: 'msearch', text: 'astra', kind: 'change' }); expect(await ui.find({ type: 'Button', key: 'm:m-25' })).toBeTruthy(); expect(await ui.find({ type: 'Button', key: 'm:more' })).toBeUndefined()
+  await ui.unmount()
+})

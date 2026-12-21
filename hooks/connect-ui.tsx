@@ -58,7 +58,7 @@ function set($: any, patch: Partial<DialogState>) { return update($, dialog, s =
 // A new screen drops the element that held the keys: take the keyboard back and put it on the screen's field.
 async function show($: any, patch: Partial<DialogState>, field: string) {
   await set($, patch)
-  await $.ui.open({ id: PANE, title: 'Connect a provider', focus: true, closeOnEscape: true, holdToasts: true })
+  await $.ui.open({ id: PANE, title: 'Connect a provider', focus: true, closeOnEscape: true, holdToasts: true, rows: LIST_ROWS + 15 })
   try { await $.ui.focus({ requestId: PANE, key: field }) } catch {}
 }
 async function finish($: any, text: string, extra = '') {
@@ -119,7 +119,7 @@ async function loadModels($: any, name: string) {
   if (!r.ok) return show($, { screen: 'providers', note: r.out.split('\n')[0] }, 'search')
   const j = JSON.parse(r.out)
   if (!j.rows.length) return connect($, name, j.def || '')
-  return show($, { screen: 'models', models: j.rows, def: j.def, query: '', note: '' }, 'msearch')
+  return show($, { screen: 'models', models: j.rows, def: j.def, query: '', page: 0, note: '' }, 'msearch')
 }
 async function saveKey($: any, raw: string) {
   const key = raw.trim()
@@ -296,16 +296,18 @@ export const register: Register = on => {
     }
 
     if (s.screen === 'models') {
-      const rows = s.models
+      const found = s.models
         .map((m: ModelRow) => ({ m, sc: Math.max(score(m.id, s.query), score(m.name, s.query)) }))
         .filter(x => x.sc > 0)
         .sort((a, b) => b.sc - a.sc || Number(b.m.id === s.def) - Number(a.m.id === s.def) || Number(b.m.free) - Number(a.m.free))
-        .slice(0, LIST_ROWS)
+      const start = (s.page || 0) * LIST_ROWS < found.length ? (s.page || 0) * LIST_ROWS : 0
+      const rows = found.slice(start, start + LIST_ROWS)
+      const left = found.length - start - rows.length
       return (
         <Box flexDirection="column" paddingX={2}>
           {head(`${s.provider} · models`)}
-          <Input key="msearch" placeholder="Search" autoFocus onInput={(v: string) => set($, { query: v })} onSubmit={() => rows[0] && connect($, s.provider, rows[0].m.id)} />
-          {note}
+          <Input key="msearch" placeholder="Search" autoFocus onInput={(v: string) => set($, { query: v, page: 0 })} onSubmit={() => rows[0] && connect($, s.provider, rows[0].m.id)} />
+          {s.note ? note : <Text dimColor>{found.length} models, newest first · type to search, for example a name</Text>}
           {rows.length === 0 && <Text dimColor>No model matches.</Text>}
           {rows.map(({ m }) => (
             <Button key={`m:${m.id}`} plain onPress={() => connect($, s.provider, m.id)}>
@@ -314,6 +316,7 @@ export const register: Register = on => {
               <Text dimColor>{m.id !== m.name ? `  ${m.id}` : ''}{m.ctx ? `  · ${kTokens(m.ctx)}` : ''}{m.id === s.def ? '  · recommended' : ''}</Text>
             </Button>
           ))}
+          {found.length > LIST_ROWS && <Button key="m:more" plain onPress={() => set($, { page: left > 0 ? Math.floor(start / LIST_ROWS) + 1 : 0 })}><Text color="warning">{left > 0 ? `▸ ${left} more models` : '▸ back to the first models'}</Text></Button>}
           <Text dimColor>↑↓ move · enter select · esc back</Text>
         </Box>
       )
