@@ -1,6 +1,6 @@
 ---
 description: Point Claude Code at another model (like OpenCode's /connect): pick a provider and model, add the key, keep chatting in the same session
-argument-hint: [provider|text] [model] | free | claude | off | status | update | fallback on|off | forget <provider>
+argument-hint: [provider|text] [model] | free | claude | off | status | update | uninstall | fallback on|off | forget <provider>
 allowed-tools: Bash(node *), AskUserQuestion
 ---
 You are running the `/connect` command. Goal: the user switches Claude Code's model to another provider WITHOUT LEAVING THIS CONVERSATION. Claude Code talks to one local router and the router sends each request to the chosen provider, so a switch changes nothing on Claude Code's side: the same conversation continues, with no forked copy. Reply in the user's language.
@@ -17,6 +17,8 @@ Tool: `node "${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs" <command>`. Commands: `list 
 **Argument `off` or `status`:** run that command and report the result in one sentence. `off` removes every change the plugin made (plain Claude Code again); to only go back to the own Claude account and keep switching quick, use `claude`.
 
 **Argument `update`:** run `update-check`. If the output starts with `UPDATE`, tell the user to run the command line it names in a terminal and then restart Claude Code (do not run it yourself). If it says `Up to date`, say so in one sentence.
+
+**Argument `uninstall`:** run `cleanup` and show the terminal line it prints.
 
 **Argument `fallback on` / `fallback off` / `fallback`:** run it and report the result in one sentence. When it is on and the own Claude plan limit is reached, requests continue on the stored Anthropic API key in the same conversation; that usage is billed to the key.
 

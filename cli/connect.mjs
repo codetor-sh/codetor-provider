@@ -79,9 +79,26 @@ function cleanBlanks() {
   if (n) { if (!Object.keys(cfg.env).length) delete cfg.env; writeJson(SETTINGS, cfg); }
   try { fs.unlinkSync(F.blank); } catch { /* not present */ }
 }
+// A key this plugin stored must never sit in settings.json: old versions wrote it there, and a restored old settings file brings it back.
+// Claude Code would then ignore /login and bill that key. Such a key is removed together with the values written beside it, and never "restored".
+const ownKeys = () => new Set(Object.values(readJson(F.keys, {})).filter((k) => k && k.length >= 12));
+const isRouterUrl = (u) => /^http:\/\/127\.0\.0\.1:\d+(\/r\/[0-9a-f]+)?\/?$/.test(String(u || ''));
+function dropLeftovers(env) {
+  const mine = ownKeys(); let hit = false;
+  for (const k of ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN']) if (val(env[k]) && mine.has(env[k])) { blankKey(env, k); hit = true; }
+  if (!readJson(F.state, null) && isRouterUrl(env.ANTHROPIC_BASE_URL)) { blankKey(env, 'ANTHROPIC_BASE_URL'); if (val(env.ANTHROPIC_AUTH_TOKEN)) blankKey(env, 'ANTHROPIC_AUTH_TOKEN'); hit = true; }
+  if (hit) for (const k of Object.keys(env)) if (/^ANTHROPIC_(BASE_URL|MODEL|SMALL_FAST_MODEL|DEFAULT_\w+_MODEL)$|^CLAUDE_CODE_(DISABLE_ADVISOR_TOOL|SUBAGENT_MODEL|EFFORT_LEVEL|AUTO_COMPACT_WINDOW)$/.test(k) && val(env[k]) && !(k === 'ANTHROPIC_BASE_URL' && readJson(F.state, null))) blankKey(env, k);
+  return hit;
+}
+function healSettings() { const cfg = readJson(SETTINGS, null); if (!cfg?.env || !dropLeftovers(cfg.env)) return false; writeJson(SETTINGS, cfg); return true; }
+// a key the user put into settings.json or the shell themselves: left alone, but it wins over /login, so it is pointed out
+const strayKey = () => { const e = readJson(SETTINGS, {}).env || {}; return !!(val(e.ANTHROPIC_API_KEY) || val(e.ANTHROPIC_AUTH_TOKEN) || val(process.env.ANTHROPIC_API_KEY) || val(process.env.ANTHROPIC_AUTH_TOKEN)); };
+const STRAY_NOTE = 'Note: an Anthropic API key is set outside this plugin (settings.json "env" or your shell). Claude Code uses it instead of your /login until you remove ANTHROPIC_API_KEY / ANTHROPIC_AUTH_TOKEN there.';
+
 function applySettings({ name, url, key, auth, model, small, extra }) {
-  const cfg = readJson(SETTINGS, {}); cfg.env = cfg.env || {};
-  const st = readJson(F.state, {}); const prev = st.previous || {};
+  const cfg = readJson(SETTINGS, {}); cfg.env = cfg.env || {}; dropLeftovers(cfg.env);
+  const st = readJson(F.state, {}); const prev = st.previous || {}; const mine = ownKeys();
+  for (const k of Object.keys(prev)) if (mine.has(prev[k])) prev[k] = null;
   const useKey = auth === 'api_key';
   const want = { ANTHROPIC_BASE_URL: url || null, ANTHROPIC_AUTH_TOKEN: useKey ? null : key, ANTHROPIC_API_KEY: useKey ? key : null, ANTHROPIC_MODEL: model || null, ANTHROPIC_SMALL_FAST_MODEL: small || null, ...(extra || {}) };
   // restore keys the previous provider wrote and the new one does not need (leave no leftovers)
@@ -92,10 +109,10 @@ function applySettings({ name, url, key, auth, model, small, extra }) {
   writeJson(SETTINGS, cfg);
 }
 function restoreSettings() {
-  const st = readJson(F.state, null); const cfg = readJson(SETTINGS, {}); cfg.env = cfg.env || {};
+  const st = readJson(F.state, null); const cfg = readJson(SETTINGS, {}); cfg.env = cfg.env || {}; dropLeftovers(cfg.env); const mine = ownKeys();
   // no provider recorded: still release windows that remember an old address (values the user set themselves are left alone)
   if (!st) { for (const k of MANAGED_DEFAULT) if (val(cfg.env[k]) === null) blankKey(cfg.env, k); writeJson(SETTINGS, cfg); return false; }
-  for (const [k, v] of Object.entries(st.previous || {})) { if (val(v) === null) blankKey(cfg.env, k); else cfg.env[k] = v; }
+  for (const [k, v] of Object.entries(st.previous || {})) { if (val(v) === null || mine.has(v)) blankKey(cfg.env, k); else cfg.env[k] = v; }
   writeJson(SETTINGS, cfg); try { fs.unlinkSync(F.state); } catch { /* not present */ }
   return true;
 }
@@ -122,6 +139,9 @@ async function cmdReap(pid, port) {
 // One router for everything: Claude Code keeps the same local address and its own /login credential, and the route file decides where a request goes.
 // A switch rewrites only that file, so nothing changes on Claude Code's side and the conversation stays the same one, with no forked copy.
 const portFree = (port) => new Promise((ok) => { const t = net.createServer(); t.once('error', () => ok(false)); t.once('listening', () => t.close(() => ok(true))); t.listen(port, '127.0.0.1'); });
+// Claude Code runs nothing of a plugin when it is uninstalled, so the router watches the list of installed plugins and undoes the setup itself.
+const INSTALLED = path.join(CFG_DIR, 'plugins', 'installed_plugins.json');
+const isInstalled = () => { try { return fs.readFileSync(INSTALLED, 'utf8').includes('"connect@codetor"'); } catch { return false; } };
 const routerUrl = (b) => `http://127.0.0.1:${b.port}/r/${b.secret}`;
 async function routerStart({ port, secret, fixedPort = false } = {}) {
   if (!fs.existsSync(BRIDGE_JS)) die('Bridge file not found (codetor-bridge.mjs).');
@@ -136,7 +156,7 @@ async function routerStart({ port, secret, fixedPort = false } = {}) {
     if (!free) die(`No free port near ${port} for the router.`); port = free;
   }
   const out = fs.openSync(F.log, 'a', 0o600);
-  const child = spawn(process.execPath, [BRIDGE_JS], { detached: true, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, BRIDGE_PORT: String(port), BRIDGE_ROUTE: F.route, BRIDGE_SECRET: secret } });
+  const child = spawn(process.execPath, [BRIDGE_JS], { detached: true, stdio: ['ignore', out, out], windowsHide: true, env: { ...process.env, BRIDGE_PORT: String(port), BRIDGE_ROUTE: F.route, BRIDGE_SECRET: secret, ...(isInstalled() ? { BRIDGE_WATCH: INSTALLED, BRIDGE_CLEANUP: fileURLToPath(import.meta.url) } : {}) } });
   child.unref();
   for (let i = 0; i < 50; i++) { if (await health(port) && pidAlive(child.pid)) break; if (i === 49) { try { process.kill(child.pid); } catch { /* */ } die(`Router did not start (port ${port} may be busy). Log: ${F.log}`); } await sleep(200); }
   const b = { router: true, port, secret, pid: child.pid }; writeJson(F.bridge, b);
@@ -232,6 +252,12 @@ async function cmdHookKey() { // stdin: Claude Code hook JSON ({prompt: "..."}).
   // self-healing: a bridge that died is started again before this message goes out
   if (readJson(F.bridge, null) && !(await bridgeAlive())) spawnSync(process.execPath, [fileURLToPath(import.meta.url), 'ensure'], { stdio: 'ignore', timeout: 15000, windowsHide: true });
   let prompt = ''; try { prompt = String(JSON.parse(raw).prompt || ''); } catch { return; }
+  // going back must work even when the current provider cannot answer (no credit, limit, offline): handled here, before any model
+  const quick = prompt.trim().match(/^\/(?:connect:)?connect\s+(claude|off|status)$/i);
+  if (quick) {
+    const a = quick[1].toLowerCase(); const r = spawnSync(process.execPath, [fileURLToPath(import.meta.url), ...(a === 'claude' ? ['use', 'claude'] : [a])], { encoding: 'utf8', timeout: 60000 });
+    console.log(JSON.stringify({ decision: 'block', reason: `${r.stdout || ''}${r.stderr || ''}`.trim() || 'Done.' })); return;
+  }
   let m = prompt.trim().match(/^\/(?:connect:)?connect-key(?:\s+([\s\S]*))?$/);
   // like OpenCode's key prompt: right after /connect asked for a key, the next message that is nothing but a key-like token IS the key
   if (!m) {
@@ -366,6 +392,7 @@ async function cmdUse(args) {
   if (route.kind === 'login') { console.log(`OK: ${name}. The conversation continues in the same window.${route.fallbackKey ? ' When the plan limit is reached, the stored Anthropic API key takes over.' : ''}`); if (model) console.log(`Note: to pick a Claude model, type /model in Claude Code (requested: ${model}).`); }
   else console.log(`OK: ${name}${route.model ? ` (model: ${route.model})` : ''} — check passed. The conversation continues in the same window.`);
   if (probeModel !== '' || route.upstream === 'https://api.anthropic.com') console.log('The Claude model is the one picked with /model; usage is billed to your API key.');
+  if (route.kind === 'login' && strayKey()) console.log(STRAY_NOTE);
   console.log('Full reset to plain Claude Code: off');
 }
 
@@ -377,6 +404,7 @@ async function cmdOff() {
   let fixed = 0; try { fixed = repairFiles(); } catch { /* silent */ }
   console.log(had ? 'Restored: Claude Code works with Anthropic again.' : 'Already in default mode.');
   if (fixed) console.log(`Repaired ${fixed} old tool id(s) left by an earlier version. ${REPAIR_NOTE}`);
+  if (strayKey()) console.log(STRAY_NOTE);
 }
 
 // When the own-login plan limit is reached (HTTP 429), the same request is sent once more with the stored Anthropic API key. Off unless switched on.
@@ -449,8 +477,15 @@ function migrateLegacy() {
   if (r.status !== 0) spawnSync(process.execPath, [self, 'off'], { stdio: 'ignore', timeout: 30000 });
 }
 function welcomeOnce() { const o = readJson(F.opts, {}); if (o.welcomed) return ''; writeJson(F.opts, { ...o, welcomed: true }); return WELCOME; }
-function startupNotes() { const notes = [welcomeOnce(), updateNoteOnce()].filter(Boolean); if (notes.length) console.log(JSON.stringify({ systemMessage: notes.join('  ') })); }
-async function cmdStartup() { try { cleanBlanks(); } catch { /* silent */ } try { repairFiles(); } catch { /* silent */ } try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } try { migrateLegacy(); } catch { /* silent */ } await cmdEnsure(true).then(() => {}, () => {}); try { startupNotes(); } catch { /* silent */ } }
+const HEALED = 'connect removed an old API key from settings.json that was overriding your /login. If requests still use it, restart Claude Code once.';
+function startupNotes(healed) { const notes = [healed && HEALED, welcomeOnce(), updateNoteOnce()].filter(Boolean); if (notes.length) console.log(JSON.stringify({ systemMessage: notes.join('  ') })); }
+// Everything the plugin wrote outside its own folder: settings, router, and the bare /connect command files (which would need a model once the plugin is gone).
+async function cmdCleanup() {
+  await cmdOff();
+  for (const n of ['connect', 'connect-key']) { const f = path.join(CFG_DIR, 'commands', `${n}.md`); try { if (fs.readFileSync(f, 'utf8').includes(MARK)) fs.unlinkSync(f); } catch { /* not present */ } }
+  console.log('Clean. Now remove the plugin: claude plugin uninstall connect@codetor && claude plugin marketplace remove codetor');
+}
+async function cmdStartup() { try { cleanBlanks(); } catch { /* silent */ } try { repairFiles(); } catch { /* silent */ } try { cmdSetupCommand(true); } catch { /* silent */ } try { scrubFiles(); } catch { /* silent */ } try { spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref(); } catch { /* silent */ } let healed = false; try { migrateLegacy(); healed = healSettings(); } catch { /* silent */ } await cmdEnsure(true).then(() => {}, () => {}); try { startupNotes(healed); } catch { /* silent */ } }
 
 // Machine-readable data for the in-terminal /connect dialog (the mod in mod/connect-ui.tsx).
 async function cmdJson(what, q) {
@@ -463,7 +498,7 @@ async function cmdJson(what, q) {
   }
   if (what === 'now') { // what the band above the prompt shows
     const st = readJson(F.state, {}); const rt = readJson(F.route, null);
-    return console.log(JSON.stringify({ name: st.name || '', model: rt?.model || '', own: !st.name || rt?.kind === 'login', update: updateAvailable() }));
+    return console.log(JSON.stringify({ name: st.name || '', model: rt?.model || '', own: !st.name || rt?.kind === 'login', paid: rt?.upstream === 'https://api.anthropic.com' && rt?.kind === 'anthropic', stray: strayKey(), update: updateAvailable() }));
   }
   if (what === 'providers') {
     const keys = readJson(F.keys, {}); const st = readJson(F.state, {});
@@ -501,6 +536,7 @@ try {
     case 'pending': cmdPending(rest[0], rest[1]); break;
     case 'hook-key': await cmdHookKey(); break;
     case 'scrub': await cmdScrub(rest[0]); break;
+    case 'cleanup': await cmdCleanup(); break;
     case 'update-check': await cmdUpdateCheck(); break;
     case 'repair': cmdRepair(); break;
     case 'status': await cmdStatus(); break;

@@ -199,6 +199,23 @@ try {
     mockVersion = '0.0.1'; r = await run(['update-check'], '', U); assert.match(r.stdout, /^Up to date/); assert.equal(JSON.parse((await run(['json', 'now'])).stdout).update, '');
     ok('update notice: announced once per new version, shown in the band data, silent when up to date');
   }
+  // an old settings file with a stored key in it (written by an early version, or brought back by a rewind) must never trap the user on that key
+  {
+    const K = 'sk-ant-LEFTOVER-KEY-1234567890'; await run(['off']); await run(['key', 'Anthropic (your own API key)'], K);
+    const plant = () => { const c = settings(); c.env = { FOO: '1', ANTHROPIC_API_KEY: K, ANTHROPIC_MODEL: 'claude-opus-5-5', CLAUDE_CODE_DISABLE_ADVISOR_TOOL: '1' }; fs.writeFileSync(SETTINGS, JSON.stringify(c)); };
+    const clean = () => { const x = settings().env; assert.ok(!x.ANTHROPIC_API_KEY && !x.ANTHROPIC_MODEL && !x.CLAUDE_CODE_DISABLE_ADVISOR_TOOL); assert.equal(x.FOO, '1'); assert.ok(!fs.readFileSync(SETTINGS, 'utf8').includes(K)); };
+    plant(); await run(['off']); clean();
+    plant(); await run(['use', 'claude']); clean(); await run(['off']); clean();
+    plant(); r = await run(['startup']); clean(); assert.match(r.stdout, /removed an old API key/);
+    ok('a stored key left in settings.json is removed by off, by claude and at start-up, and never comes back');
+    plant(); r = await hook('/connect claude'); assert.equal(JSON.parse(r.stdout).decision, 'block'); assert.match(JSON.parse(r.stdout).reason, /^OK: Claude/); clean();
+    r = await hook('/connect off'); assert.match(JSON.parse(r.stdout).reason, /Restored/); assert.equal((await hook('/connect gemini')).stdout.trim(), '');
+    ok('/connect claude, off and status work without any model answering');
+    const c = settings(); c.env.ANTHROPIC_API_KEY = 'users-own-key-123456'; fs.writeFileSync(SETTINGS, JSON.stringify(c));
+    r = await run(['off']); assert.equal(settings().env.ANTHROPIC_API_KEY, 'users-own-key-123456'); assert.match(r.stdout, /set outside this plugin/); assert.equal(JSON.parse((await run(['json', 'now'])).stdout).stray, true);
+    ok("a key the user set themselves is left alone but pointed out");
+    const cf = path.join(CFG, 'commands', 'connect.md'); assert.ok(fs.existsSync(cf)); await run(['cleanup']); assert.ok(!fs.existsSync(cf)); ok('cleanup removes the /connect command files');
+  }
   console.log(`OK: ${n} check groups passed`);
 } catch (err) { console.error('ERROR:', err.message); process.exitCode = 1; }
 finally { await run(['off']); mock.close(); fs.rmSync(T, { recursive: true, force: true }); }

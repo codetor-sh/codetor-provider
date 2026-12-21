@@ -19,7 +19,7 @@ export type DialogState = {
 };
 
 // Where requests go right now: drawn as the yellow band above the prompt while another provider is in use.
-export type Now = { name: string; model: string; own: boolean; update: string };
+export type Now = { name: string; model: string; own: boolean; paid: boolean; stray: boolean; update: string };
 
 declare module 'claude-code' {
   interface PluginState {

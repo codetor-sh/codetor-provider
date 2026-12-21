@@ -11,7 +11,7 @@ const PANE = 'connect'
 const LIST_ROWS = 12
 const EMPTY: DialogState = { screen: 'providers', query: '', providers: [], active: '', model: '', own: true, routed: false, recent: [], canFallback: false, fallback: false, provider: '', models: [], def: '', note: '' }
 const dialog = atom({ plugin: 'connect', key: 'dialog' } as const, EMPTY, { shape: 'dialog-1' })
-const OWN: Now = { name: '', model: '', own: true, update: '' }
+const OWN: Now = { name: '', model: '', own: true, paid: false, stray: false, update: '' }
 const now = atom({ plugin: 'connect', key: 'now' } as const, OWN)
 
 const score = (text: string, q: string) => {
@@ -42,7 +42,7 @@ async function cli($: any, args: string[], stdin?: string) {
 async function refreshNow($: any) {
   const r = await cli($, ['json', 'now'])
   if (!r.ok) return
-  try { const j = JSON.parse(r.out) as Now; await update($, now, () => ({ name: String(j.name || ''), model: String(j.model || ''), own: j.own !== false, update: String(j.update || '') })) } catch {}
+  try { const j = JSON.parse(r.out) as Now; await update($, now, () => ({ name: String(j.name || ''), model: String(j.model || ''), own: j.own !== false, paid: !!j.paid, stray: !!j.stray, update: String(j.update || '') })) } catch {}
 }
 function set($: any, patch: Partial<DialogState>) { return update($, dialog, s => ({ ...s, ...patch })) }
 // A new screen drops the element that held the keys: take the keyboard back and put it on the screen's field.
@@ -151,9 +151,23 @@ async function runUpdate($: any) {
   await refreshNow($)
   return say('connect is updated. Restart Claude Code to use the new version.')
 }
+async function runUninstall($: any) {
+  const say = (text: string) => ({ text, isTextDisplayOnly: true as const })
+  const manual = 'Finish in a terminal:  claude plugin uninstall connect@codetor && claude plugin marketplace remove codetor'
+  const c = await cli($, ['cleanup'])
+  if (!c.ok) return say(`${c.out.split('\n')[0]} ${manual}`)
+  try {
+    for (const argv of [['claude', 'plugin', 'uninstall', 'connect@codetor'], ['claude', 'plugin', 'marketplace', 'remove', 'codetor']]) {
+      const r = await $.process.run(argv, { timeoutMs: 120000 })
+      if (r.exitCode !== 0) return say(`Claude Code is back to its plain setup. ${manual}`)
+    }
+  } catch { return say(`Claude Code is back to its plain setup. ${manual}`) }
+  return say('connect is removed and Claude Code is back to its plain setup. Restart Claude Code. Your stored keys are still in the "connect" folder of the Claude Code config folder; delete it if you do not need them.')
+}
 async function handle($: any, e: any, next: any) {
   const args = String(e.args || '').trim()
   if (/^update$/i.test(args)) return runUpdate($)
+  if (/^uninstall$/i.test(args)) return runUninstall($)
   if (/^(off|claude|status)$/i.test(args)) {
     const a = args.toLowerCase()
     const r = await cli($, a === 'claude' ? ['use', 'claude'] : [a])
@@ -176,13 +190,14 @@ export const register: Register = on => {
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const n = await read($, now)
     const other = !n.own && !!n.name
-    if (e.props.hasSurvey || (!other && !n.update)) return next(e)
+    if (e.props.hasSurvey || (!other && !n.stray && !n.update)) return next(e)
     const { Box, Text } = $.ui.resolve(e) as any
     return (
       <Box gap="sm">
         {other && <Text color="warning" bold>● {n.model || n.name}</Text>}
         {other && n.model ? <Text color="warning">{n.name}</Text> : ''}
-        {other && <Text dimColor>not Claude · /connect claude to go back</Text>}
+        {other && <Text dimColor>{n.paid ? 'billed to your API key' : 'not Claude'} · /connect claude to go back</Text>}
+        {!other && n.stray ? <Text color="warning">● An API key in your settings or shell is used instead of your /login</Text> : ''}
         {n.update ? <Text color="warning">{other ? '· ' : ''}connect {n.update} is available</Text> : ''}
         {n.update ? <Text dimColor>type /connect update</Text> : ''}
       </Box>

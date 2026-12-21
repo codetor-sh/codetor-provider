@@ -39,6 +39,7 @@ Prefer to stay inside Claude Code? Type these two lines instead, then restart it
 | Keep working on your API key when your Claude plan limit is reached | `/connect fallback on` |
 | Delete a stored key | `/connect forget <provider>` |
 | Update the plugin | `/connect update` |
+| Remove the plugin | `/connect uninstall` |
 
 Recently used models appear at the top of the picker, so switching back is two key presses.
 
@@ -66,7 +67,7 @@ Run these in a terminal (not inside Claude Code). Restart Claude Code after each
 
 **Updates:** when a new version is out, a yellow note appears above the prompt and once at start-up. Type `/connect update` inside Claude Code (or run the Update command above), then restart.
 
-**Before you remove it:** type `/connect off` inside Claude Code first, so Claude Code is back to its plain setup. To also delete your stored keys, type `/connect forget all` before that. Nothing else is left behind except the folder `connect` in the Claude Code config folder (`~/.claude/connect`), which you can delete.
+**Removing it:** the easiest way is to type `/connect uninstall` inside Claude Code: it puts Claude Code back to its plain setup, then removes the plugin. The terminal command works too: within about 15 seconds Claude Code is back to its plain setup, as if the plugin had never been there. To delete your stored keys too, type `/connect forget all` before removing.
 
 ## Trouble?
 
@@ -77,6 +78,9 @@ Run these in a terminal (not inside Claude Code). Restart Claude Code after each
 | "Check failed: HTTP 401" | The key was rejected. Run `/connect forget <provider>`, then `/connect` and paste a valid key. |
 | "Check failed: HTTP 402 / 429" | That API account has no credit or hit its limit. Pick another model or provider. |
 | `tool_use.id: String should match pattern` in an old conversation | Run `/connect off`, close that conversation and reopen it with `claude --resume`. |
+| "Credit balance too low" | Requests are going to an API key without credit. Type `/connect claude` to go back to your own account. |
+| "Signed in, but requests still use ANTHROPIC_API_KEY" | Type `/connect claude`, then restart Claude Code. If it stays, remove `ANTHROPIC_API_KEY` from `env` in `~/.claude/settings.json` and from your shell profile. |
+| "Started as API key … Copy to … and continue" | Claude Code asks this once when a conversation that began on an API key is opened with your account. Choose "Copy to … and continue". |
 | Anything else | `/connect off` always returns Claude Code to its plain setup. |
 
 ## Privacy
