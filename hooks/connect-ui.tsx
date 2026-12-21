@@ -51,7 +51,7 @@ async function announce($: any) {
   const v = (await read($, now)).update
   if (!v || v === announced) return
   announced = v
-  $.ui.toast(`Version ${v} is available. Type /connect update`, { timeoutMs: 30000 })
+  $.ui.toast(`New ${v}: /connect update`, { timeoutMs: 30000 })
 }
 async function watchUpdates($: any) { await cli($, ['version-check']); await refreshNow($); await announce($) }
 function set($: any, patch: Partial<DialogState>) { return update($, dialog, s => ({ ...s, ...patch })) }
@@ -246,13 +246,27 @@ export const register: Register = on => {
     const other = !n.own && !!n.name
     if (e.props.hasSurvey || (!other && !n.update)) return next(e)
     const { Box, Text } = $.ui.resolve(e) as any
+    const what = n.plan === 'chatgpt' ? 'Using ChatGPT plan' : n.paid ? 'billed to your API key' : 'not Claude'
+    const cost = n.spent && n.spent !== '$0' ? ` · ${n.spent} today` : ''
+    const title = `● ${n.model || n.name}`, by = n.model ? n.name : ''
+    const info = `${what}${cost} · /connect claude to go back`
+    const news = n.update ? `connect ${n.update} is available` : ''
+    const width = (other ? title.length + by.length + info.length + 2 : 0) + (news ? news.length + 24 : 0)
+    // on a phone or in a narrow window side-by-side texts squeeze each other into columns: one short line each instead
+    if (e.surface === 'mobile' || width > (e.props.bodyColumns || Infinity)) return (
+      <Box flexDirection="column">
+        {other && <Text color="warning" bold wrap="truncate-end">{title}{cost}</Text>}
+        {other && <Text dimColor wrap="truncate-end">{n.plan === 'chatgpt' || n.paid ? what : by || what} · /connect claude</Text>}
+        {news ? <Text color="warning" wrap="truncate-end">New {n.update}: /connect update</Text> : ''}
+      </Box>
+    )
     return (
       <Box gap="sm">
-        {other && <Text color="warning" bold>● {n.model || n.name}</Text>}
-        {other && n.model ? <Text color="warning">{n.name}</Text> : ''}
-        {other && <Text dimColor>{n.plan === 'chatgpt' ? 'Using ChatGPT plan' : n.paid ? 'billed to your API key' : 'not Claude'}{n.spent && n.spent !== '$0' ? ` · ${n.spent} today` : ''} · /connect claude to go back</Text>}
-        {n.update ? <Text color="warning">{other ? '· ' : ''}connect {n.update} is available</Text> : ''}
-        {n.update ? <Text dimColor>type /connect update</Text> : ''}
+        {other && <Text color="warning" bold>{title}</Text>}
+        {other && by ? <Text color="warning">{by}</Text> : ''}
+        {other && <Text dimColor>{info}</Text>}
+        {news ? <Text color="warning">{other ? '· ' : ''}{news}</Text> : ''}
+        {news ? <Text dimColor>type /connect update</Text> : ''}
       </Box>
     )
   })
@@ -272,6 +286,7 @@ export const register: Register = on => {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Input } = $.ui.resolve(e) as any
     const s = await read($, dialog)
+    const narrow = e.surface === 'mobile' || (e.props.bodyColumns || 100) < 76 // a phone: names only, short hints
     const head = (title: string) => (
       <Box justifyContent="space-between">
         <Text bold>{title}</Text>
@@ -307,13 +322,13 @@ export const register: Register = on => {
         <Box flexDirection="column" paddingX={2}>
           {head(`${s.provider} · models`)}
           <Input key="msearch" placeholder="Search" autoFocus onInput={(v: string) => set($, { query: v, page: 0 })} onSubmit={() => rows[0] && connect($, s.provider, rows[0].m.id)} />
-          {s.note ? note : <Text dimColor>{found.length} models, newest first · type to search, for example a name</Text>}
+          {s.note ? note : <Text dimColor>{found.length} models, newest first{narrow ? '' : ' · type to search, for example a name'}</Text>}
           {rows.length === 0 && <Text dimColor>No model matches.</Text>}
           {rows.map(({ m }) => (
             <Button key={`m:${m.id}`} plain onPress={() => connect($, s.provider, m.id)}>
               {m.name}
               {m.free ? <Text color="success"> Free</Text> : ''}
-              <Text dimColor>{m.id !== m.name ? `  ${m.id}` : ''}{m.ctx ? `  · ${kTokens(m.ctx)}` : ''}{m.id === s.def ? '  · recommended' : ''}</Text>
+              <Text dimColor>{m.id !== m.name && !narrow ? `  ${m.id}` : ''}{m.ctx && !narrow ? `  · ${kTokens(m.ctx)}` : ''}{m.id === s.def ? '  · recommended' : ''}</Text>
             </Button>
           ))}
           {found.length > LIST_ROWS && <Button key="m:more" plain onPress={() => set($, { page: left > 0 ? Math.floor(start / LIST_ROWS) + 1 : 0 })}><Text color="warning">{left > 0 ? `▸ ${left} more models` : '▸ back to the first models'}</Text></Button>}
@@ -333,7 +348,7 @@ export const register: Register = on => {
       <Button key={`p:${p.name}`} plain onPress={() => choose($, p)}>
         {p.name}
         {p.active ? <Text color="success"> ● active</Text> : ''}
-        <Text dimColor>{p.oauth ? (p.hasKey ? `  ✓ ${p.who || 'signed in'}` : '  Continue with ChatGPT, no key') : p.local ? '  running, no key' : `${p.hasKey ? '  ✓ key' : ''}${p.free ? '  · free models' : ''}`}</Text>
+        <Text dimColor>{p.oauth ? (p.hasKey ? `  ✓ ${p.who || 'signed in'}` : (narrow ? '  sign in' : '  Continue with ChatGPT, no key')) : p.local ? (narrow ? '  running' : '  running, no key') : `${p.hasKey ? '  ✓ key' : ''}${p.free ? (narrow ? '  · free' : '  · free models') : ''}`}</Text>
       </Button>
     )
     const showClaude = score('claude your own account login', s.query) > 0
@@ -346,19 +361,19 @@ export const register: Register = on => {
         <Text dimColor>Now: <Text color="success">{now}</Text></Text>
         <Input key="search" placeholder="Search" autoFocus onInput={(v: string) => set($, { query: v })} onSubmit={() => { const first = popular[0] || other[0]; if (first) choose($, first) }} />
         {note}
-        {showClaude && <Button key="p:claude" plain onPress={() => ownClaude($)}>Claude <Text dimColor>your own account (/login), no key</Text>{s.own ? <Text color="success"> ● active</Text> : ''}</Button>}
-        {showClaude && s.canFallback && <Button key="o:fallback" plain onPress={() => toggleFallback($)}>  At the plan limit use my Anthropic API key <Text color={s.fallback ? 'success' : undefined} dimColor={!s.fallback}>{s.fallback ? '[on]' : '[off]'}</Text></Button>}
-        {favorites.length > 0 && <Text dimColor>★ Favourites (/connect next switches between them)</Text>}
-        {favorites.map(r => <Button key={`f:${r.provider}:${r.model}`} plain onPress={() => connect($, r.provider, r.model)}>{r.model} <Text dimColor>{r.provider}</Text>{r.provider === s.active && r.model === s.model ? <Text color="success"> ● active</Text> : ''}</Button>)}
+        {showClaude && <Button key="p:claude" plain onPress={() => ownClaude($)}>Claude <Text dimColor>{narrow ? 'your own account' : 'your own account (/login), no key'}</Text>{s.own ? <Text color="success"> ● active</Text> : ''}</Button>}
+        {showClaude && s.canFallback && <Button key="o:fallback" plain onPress={() => toggleFallback($)}>  {narrow ? 'At the limit use my API key' : 'At the plan limit use my Anthropic API key'} <Text color={s.fallback ? 'success' : undefined} dimColor={!s.fallback}>{s.fallback ? '[on]' : '[off]'}</Text></Button>}
+        {favorites.length > 0 && <Text dimColor>★ Favourites{narrow ? '' : ' (/connect next switches between them)'}</Text>}
+        {favorites.map(r => <Button key={`f:${r.provider}:${r.model}`} plain onPress={() => connect($, r.provider, r.model)}>{r.model}{narrow ? '' : <Text dimColor> {r.provider}</Text>}{r.provider === s.active && r.model === s.model ? <Text color="success"> ● active</Text> : ''}</Button>)}
         {recent.length > 0 && <Text dimColor>Recent</Text>}
-        {recent.map(r => <Button key={`r:${r.provider}:${r.model}`} plain onPress={() => connect($, r.provider, r.model)}>{r.model} <Text dimColor>{r.provider}</Text></Button>)}
+        {recent.map(r => <Button key={`r:${r.provider}:${r.model}`} plain onPress={() => connect($, r.provider, r.model)}>{r.model}{narrow ? '' : <Text dimColor> {r.provider}</Text>}</Button>)}
         {popular.length > 0 && <Text dimColor>Popular</Text>}
         {popular.map(row)}
         {other.length > 0 && room > 0 && <Text dimColor>Other ({other.length})</Text>}
         {other.slice(0, room).map(row)}
         {hits.length === 0 && <Text dimColor>No provider matches "{s.query}".</Text>}
-        <Text dimColor>type to search {s.providers.length} providers · ↑↓ move · enter select · esc close</Text>
-        <Text dimColor>/connect fav keeps the model in use as a favourite · /connect usage shows the cost</Text>
+        <Text dimColor>{narrow ? `type to search ${s.providers.length} providers` : `type to search ${s.providers.length} providers · ↑↓ move · enter select · esc close`}</Text>
+        {!narrow && <Text dimColor>/connect fav keeps the model in use as a favourite · /connect usage shows the cost</Text>}
       </Box>
     )
   })

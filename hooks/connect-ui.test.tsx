@@ -217,3 +217,15 @@ test('a long model list: every model can be reached page by page, and search loo
   await ui.input({ key: 'msearch', text: 'astra', kind: 'change' }); expect(await ui.find({ type: 'Button', key: 'm:m-25' })).toBeTruthy(); expect(await ui.find({ type: 'Button', key: 'm:more' })).toBeUndefined()
   await ui.unmount()
 })
+
+test('on a phone-width screen the line above the prompt is stacked, one short text per line; a wide one keeps a single row', async ($, on) => {
+  on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify({ name: 'OpenAI (GPT)', model: 'gpt-6.3-astra', own: false, spent: '$0.05', update: '0.9.9' }), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  await $.command.run({ command: 'connect', args: 'claude' })
+  const band = (bodyColumns: number) => $.ui.mount({ plugin: 'connect', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 10, bodyColumns } } as any)
+  let ui = await band(40)
+  expect((await ui.find({ type: 'Box' }))?.props?.flexDirection).toBe('column')
+  for (const text of [/^● gpt-6\.3-astra · \$0\.05 today$/, /^OpenAI \(GPT\) · \/connect claude$/, /^New 0\.9\.9: \/connect update$/]) { const t = await ui.find({ type: 'Text', text }); expect(t?.props?.wrap).toBe('truncate-end'); expect(String(t?.text).length <= 40).toBe(true) }
+  await ui.unmount(); ui = await band(140)
+  expect((await ui.find({ type: 'Box' }))?.props?.flexDirection).toBeUndefined(); expect(await ui.find({ type: 'Text', text: /to go back/ })).toBeTruthy()
+  await ui.unmount()
+})
