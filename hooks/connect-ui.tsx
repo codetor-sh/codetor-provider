@@ -113,13 +113,23 @@ async function choose($: any, p: Provider) {
   if (!p.hasKey) return show($, { screen: 'key', provider: p.name, query: '', note: '' }, 'apikey')
   return loadModels($, p.name)
 }
-async function loadModels($: any, name: string) {
+async function loadModels($: any, name: string, fresh = false) {
   await set($, { screen: 'busy', provider: name, note: 'Loading models…' })
   const r = await cli($, ['json', 'models', name])
   if (!r.ok) return show($, { screen: 'providers', note: r.out.split('\n')[0] }, 'search')
   const j = JSON.parse(r.out)
-  if (!j.rows.length) return connect($, name, j.def || '')
-  return show($, { screen: 'models', models: j.rows, def: j.def, query: '', page: 0, note: '' }, 'msearch')
+  // no list to choose from: go on at once after a new key, otherwise offer it next to the key options
+  if (!j.rows.length && fresh) return connect($, name, j.def || '')
+  if (!j.rows.length) j.rows = [{ id: j.def || '', name: 'Use this provider', free: false, ctx: 0 }]
+  return show($, { screen: 'models', models: j.rows, def: j.def, query: '', page: 0, confirm: false, note: '' }, 'msearch')
+}
+function changeKey($: any, name: string) { return show($, { screen: 'key', provider: name, query: '', confirm: false, note: 'The new key replaces the saved one. Esc keeps the old key.' }, 'apikey') }
+async function deleteKey($: any, name: string) {
+  if (!(await read($, dialog)).confirm) return set($, { confirm: true })
+  const r = await cli($, ['forget', name])
+  await refreshNow($)
+  await openDialog($)
+  return set($, { note: r.out.split('\n')[0].split('. ')[0] + '.' })
 }
 async function saveKey($: any, raw: string) {
   const key = raw.trim()
@@ -128,7 +138,7 @@ async function saveKey($: any, raw: string) {
   await set($, { screen: 'busy', note: 'Saving the key…' })
   const r = await cli($, ['key', s.provider], `${key}\n`)
   if (!r.ok) return show($, { screen: 'key', note: r.out.split('\n')[0] }, 'apikey')
-  return loadModels($, s.provider)
+  return loadModels($, s.provider, true)
 }
 async function connect($: any, name: string, model: string) {
   await set($, { screen: 'busy', note: `Connecting ${name}${model ? ` (${model})` : ''}… checking the key` })
@@ -318,6 +328,8 @@ export const register: Register = on => {
       const start = (s.page || 0) * LIST_ROWS < found.length ? (s.page || 0) * LIST_ROWS : 0
       const rows = found.slice(start, start + LIST_ROWS)
       const left = found.length - start - rows.length
+      const used = s.providers.find((p: Provider) => p.name === s.provider)
+      const keyed = !!used && !used.oauth && !used.local
       return (
         <Box flexDirection="column" paddingX={2}>
           {head(`${s.provider} · models`)}
@@ -332,6 +344,9 @@ export const register: Register = on => {
             </Button>
           ))}
           {found.length > LIST_ROWS && <Button key="m:more" plain onPress={() => set($, { page: left > 0 ? Math.floor(start / LIST_ROWS) + 1 : 0 })}><Text color="warning">{left > 0 ? `▸ ${left} more models` : '▸ back to the first models'}</Text></Button>}
+          {keyed && <Text> </Text>}
+          {keyed && <Button key="k:change" plain onPress={() => changeKey($, s.provider)}>Change API key</Button>}
+          {keyed && <Button key="k:delete" plain onPress={() => deleteKey($, s.provider)}>{s.confirm ? <Text color="warning">Delete it? Press again to confirm</Text> : 'Delete API key'}</Button>}
           <Text dimColor>↑↓ move · enter select · esc back</Text>
         </Box>
       )

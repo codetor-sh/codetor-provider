@@ -54,6 +54,18 @@ Prefer to stay inside Claude Code? Type these two lines instead, then restart it
 
 Favourites and recently used models appear at the top of the picker, so switching back is two key presses.
 
+### Change or delete an API key
+
+1. Type `/connect` and pick the provider.
+2. Below the model list, choose **Change API key**, paste the new key into the key field and press Enter. It replaces the old one, also for the conversation you are in.
+3. Or choose **Delete API key** and press Enter again to confirm. If that provider was in use, Claude Code goes back to your own Claude account and the conversation stays.
+
+The same by command: `/connect forget openai` deletes the key; `/connect` then asks for a new one. `/connect forget all` deletes every key.
+
+- Paste a key only into the key field, never into the chat as a normal message.
+- This deletes the key from your computer only. To stop the old key from working at all, also delete it on the provider's website (OpenAI: <https://platform.openai.com/api-keys>).
+- If a provider still shows `✓ key` after deleting, the key comes from your shell (for example `OPENAI_API_KEY`). Remove it there.
+
 ### Models on your own computer
 
 Start [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai) (its local server) and open `/connect`: it is listed while it is running, with the models you installed. No key, no cost, and your conversation stays on your computer.
@@ -132,7 +144,7 @@ Run these in a terminal (not inside Claude Code). Restart Claude Code after each
 |---|---|
 | `/connect` is not found | Restart Claude Code once after installing. |
 | "Node.js is not installed on this computer" | The plugin shows the install command for your system. Run it, restart Claude Code, type `/connect`. Windows: `winget install OpenJS.NodeJS.LTS` · macOS: `brew install node` · Linux: `sudo apt install nodejs`. |
-| "Check failed: HTTP 401" | The key was rejected. Run `/connect forget <provider>`, then `/connect` and paste a valid key. |
+| "Check failed: HTTP 401" | The key was rejected. Type `/connect`, pick the provider and paste a valid key (**Change API key** below the models). |
 | "Check failed: HTTP 402 / 429" | That API account has no credit or hit its limit. Pick another model or provider. |
 | `tool_use.id: String should match pattern` in an old conversation | Run `/connect off`, close that conversation and reopen it with `claude --resume`. |
 | "Check failed" when picking a model | The model or key was refused, or the model cannot use tools. Nothing was changed; pick another model or check the key. |

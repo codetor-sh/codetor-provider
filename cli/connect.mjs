@@ -47,7 +47,12 @@ const host = (u) => { try { return new URL(u).host; } catch { return u; } };
 
 // ---------- key store ----------
 const getKey = (name) => readJson(F.keys, {})[name] || '';
-const putKey = (name, key) => { const d = readJson(F.keys, {}); d[name] = key; writeJson(F.keys, d); };
+function putKey(name, key) {
+  const d = readJson(F.keys, {}); d[name] = key; writeJson(F.keys, d);
+  const live = readJson(F.live, {}); if (live[name]) { delete live[name]; writeJson(F.live, live); } // another account may offer other models
+  const r = readJson(F.route, null); // a replaced key must also reach the provider in use, not only the next switch
+  if (r?.kind === 'login' ? r.fallbackKey && name === 'Anthropic (your own API key)' : r?.key && r.name === name) writeJson(F.route, { ...r, [r.kind === 'login' ? 'fallbackKey' : 'key']: key });
+}
 // like OpenCode: a provider also counts as connected when one of its env vars (e.g. GROQ_API_KEY) is set
 const envKey = (p) => { for (const n of p?.keyEnv || []) if (process.env[n]) return { key: process.env[n], from: n }; return null; };
 // ChatGPT signs in instead of using a key, and a server on this computer needs neither

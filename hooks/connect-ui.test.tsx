@@ -229,3 +229,15 @@ test('on a phone-width screen the line above the prompt is stacked, one short te
   expect((await ui.find({ type: 'Box' }))?.props?.flexDirection).toBeUndefined(); expect(await ui.find({ type: 'Text', text: /to go back/ })).toBeTruthy()
   await ui.unmount()
 })
+
+test('below the models: change the API key (typed only into the key field) and delete it after a second press', async ($, on) => {
+  const calls: { a: string; stdin?: string }[] = []
+  on('process.run', (_, e: any) => { const a = e.argv.slice(2).join(' '); if (!a.startsWith('json')) calls.push({ a, stdin: e.init?.stdin }); return { value: { exitCode: 0, stdout: a === 'json providers' ? JSON.stringify(PROVIDERS) : a.startsWith('json models') ? JSON.stringify({ ...MODELS, provider: 'DeepSeek' }) : a.startsWith('forget') ? 'Deleted the DeepSeek key. More text.' : '{}', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  on('ui.open', () => ({ value: { isPlaced: true } })); on('ui.focus', () => ({ value: undefined })); on('ui.close', () => ({ value: undefined })); on('ui.log', () => ({ value: undefined }))
+  await $.command.run({ command: 'connect' }); const ui = await $.ui.mount(PANE('terminal')); await ui.press({ key: 'p:DeepSeek' })
+  await ui.press({ key: 'k:change' }); expect(await ui.find({ type: 'Text', text: /replaces the saved one/ })).toBeTruthy()
+  await ui.input({ key: 'apikey', text: KEY }); expect(calls).toEqual([{ a: 'key DeepSeek', stdin: `${KEY}\n` }]); expect(await ui.find({ type: 'Button', key: 'm:gemini-pro-latest' })).toBeTruthy()
+  await ui.press({ key: 'k:delete' }); expect(calls.length).toBe(1); expect(await ui.find({ type: 'Text', text: /Press again/ })).toBeTruthy()
+  await ui.press({ key: 'k:delete' }); expect(calls[1].a).toBe('forget DeepSeek'); expect(await ui.find({ type: 'Text', text: /^Deleted the DeepSeek key\.$/ })).toBeTruthy()
+  await ui.unmount()
+})

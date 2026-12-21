@@ -16,6 +16,7 @@ export type DialogState = {
   provider: string;
   models: ModelRow[];
   page?: number;
+  confirm?: boolean;
   def: string;
   note: string;
 };
