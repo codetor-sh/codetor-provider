@@ -44,6 +44,16 @@ async function refreshNow($: any) {
   if (!r.ok) return
   try { const j = JSON.parse(r.out) as Now; await update($, now, () => ({ name: String(j.name || ''), model: String(j.model || ''), own: j.own !== false, paid: !!j.paid, update: String(j.update || ''), plan: String(j.plan || ''), spent: String(j.spent || '') })) } catch {}
 }
+// A new version is announced in every open window by itself: a notice in the corner once, and the yellow line until the update.
+const CHECK_EVERY = 300000
+let announced = ''
+async function announce($: any) {
+  const v = (await read($, now)).update
+  if (!v || v === announced) return
+  announced = v
+  $.ui.toast(`Version ${v} is available. Type /connect update`, { timeoutMs: 30000 })
+}
+async function watchUpdates($: any) { await cli($, ['version-check']); await refreshNow($); await announce($) }
 function set($: any, patch: Partial<DialogState>) { return update($, dialog, s => ({ ...s, ...patch })) }
 // A new screen drops the element that held the keys: take the keyboard back and put it on the screen's field.
 async function show($: any, patch: Partial<DialogState>, field: string) {
@@ -221,7 +231,12 @@ export const register: Register = on => {
   on('command.run', { command: 'connect' }, handle)
   on('command.run', { command: 'connect:connect' }, handle)
 
-  on('session.start', async ($, e, next) => { void refreshNow($); return next(e) })
+  let watching = false
+  on('session.start', async ($, e, next) => {
+    void watchUpdates($)
+    if (!watching) { watching = true; $.clock.every(CHECK_EVERY, () => watchUpdates($)) }
+    return next(e)
+  })
   on('prompt.submit', async ($, e, next) => { void refreshNow($); return next(e) })
   on('turn.complete', async ($, e, next) => { void refreshNow($); return next(e) })
 

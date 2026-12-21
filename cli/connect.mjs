@@ -541,11 +541,11 @@ const UPDATE_URL = process.env.CONNECT_UPDATE_URL || 'https://raw.githubusercont
 const UPDATE_CMD = 'claude plugin marketplace update codetor && claude plugin update connect@codetor';
 const localVersion = () => readJson(path.join(ROOT, '.claude-plugin', 'plugin.json'), {}).version || '';
 const isNewer = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
-const updateCheckDue = (u = readJson(F.update, {})) => Date.now() - Math.max(u.ts || 0, u.tried || 0) > 3600e3;
+const updateCheckDue = (u = readJson(F.update, {})) => Date.now() - Math.max(u.ts || 0, u.tried || 0) > 270e3; // a little under the dialog's 5-minute timer
 async function checkUpdate(force = false) {
   if (process.env.CONNECT_NO_FETCH && !process.env.CONNECT_UPDATE_URL) return;
   const u = readJson(F.update, {}); if (!force && !updateCheckDue(u)) return;
-  writeJson(F.update, { ...u, tried: Date.now() }); // several windows, or no internet: still one attempt per hour
+  writeJson(F.update, { ...u, tried: Date.now() }); // several windows, or no internet: still one attempt per 5 minutes on this computer
   try { const r = await pfetch(UPDATE_URL, { headers: { 'user-agent': 'connect-plugin' }, signal: AbortSignal.timeout(8000) }); if (!r.ok) return; const v = String((await r.json()).version || ''); if (/^\d+\.\d+\.\d+$/.test(v)) writeJson(F.update, { ...readJson(F.update, {}), ts: Date.now(), latest: v }); } catch { /* offline: next time */ }
 }
 const updateAvailable = () => { const l = readJson(F.update, {}).latest; const v = localVersion(); return l && v && isNewer(l, v) ? l : ''; };
