@@ -26,7 +26,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
     const logs: string[] = []
     let closed = 0
     on('process.run', (_, e: any) => {
-      calls.push({ argv: e.argv, stdin: e.init?.stdin })
+      if (e.argv.slice(2).join(' ') !== 'json now') calls.push({ argv: e.argv, stdin: e.init?.stdin })
       const a = e.argv.slice(2).join(' ')
       const out = a === 'json providers' ? JSON.stringify(PROVIDERS)
         : a.startsWith('json models') ? JSON.stringify(MODELS)
@@ -71,7 +71,7 @@ for (const surface of ['terminal', 'desktop'] as const) {
 test('a provider with a saved key skips the key field; off and status run without the dialog', async ($, on) => {
   const calls: string[] = []
   on('process.run', (_, e: any) => {
-    const a = e.argv.slice(2).join(' '); calls.push(a)
+    const a = e.argv.slice(2).join(' '); if (a !== 'json now') calls.push(a)
     const out = a === 'json providers' ? JSON.stringify(PROVIDERS) : a.startsWith('json models') ? JSON.stringify({ ...MODELS, provider: 'DeepSeek' }) : a === 'off' ? 'Restored: Claude Code works with Anthropic again.' : 'Mode: default'
     return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
@@ -96,7 +96,7 @@ test('a provider with a saved key skips the key field; off and status run withou
 
 test('choosing Claude asks for no key and returns to the own account', async ($, on) => {
   const calls: string[] = []; const logs: string[] = []
-  on('process.run', (_, e: any) => { const a = e.argv.slice(2).join(' '); calls.push(a); return { value: { exitCode: 0, stdout: a === 'json providers' ? JSON.stringify(PROVIDERS) : 'Restored', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  on('process.run', (_, e: any) => { const a = e.argv.slice(2).join(' '); if (a !== 'json now') calls.push(a); return { value: { exitCode: 0, stdout: a === 'json providers' ? JSON.stringify(PROVIDERS) : 'Restored', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
   on('ui.open', () => ({ value: { isPlaced: true } })); on('ui.focus', () => ({ value: undefined })); on('ui.close', () => ({ value: undefined }))
   on('ui.log', (_, e: any) => { logs.push(e.text); return { value: undefined } })
   await $.command.run({ command: 'connect' })
@@ -113,7 +113,7 @@ test('a computer without Node gets install instructions, not a crash', async ($,
 test('behind the router: the current model is shown, a recent model switches in one step with no wait, the limit fallback toggles', async ($, on) => {
   const calls: string[] = []; const logs: string[] = []
   const state = { ...PROVIDERS, active: 'DeepSeek', model: 'deepseek-flash', own: false, routed: true, canFallback: true, fallback: false, recent: [{ provider: 'DeepSeek', model: 'deepseek-flash' }, { provider: 'Gemini (Google)', model: 'gemini-flash-latest' }] }
-  on('process.run', (_, e: any) => { const a = e.argv.slice(2).join(' '); calls.push(a); return { value: { exitCode: 0, stdout: a === 'json providers' ? JSON.stringify(state) : 'OK', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  on('process.run', (_, e: any) => { const a = e.argv.slice(2).join(' '); if (a !== 'json now') calls.push(a); return { value: { exitCode: 0, stdout: a === 'json providers' ? JSON.stringify(state) : 'OK', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
   on('ui.open', () => ({ value: { isPlaced: true } })); on('ui.focus', () => ({ value: undefined })); on('ui.close', () => ({ value: undefined }))
   on('ui.log', (_, e: any) => { logs.push(e.text); return { value: undefined } })
   await $.command.run({ command: 'connect' })
@@ -127,4 +127,22 @@ test('behind the router: the current model is shown, a recent model switches in 
   expect(calls.slice(-1)).toEqual(['use Gemini (Google) gemini-flash-latest'])
   expect(calls).not.toContain('settle')
   expect(logs.join()).toMatch(/Now using Gemini \(Google\) · gemini-flash-latest\. Same conversation/)
+})
+
+test('while another provider answers, a yellow line above the prompt names the model and the provider; on the own Claude account there is none', async ($, on) => {
+  let nowJson = JSON.stringify({ name: 'OpenAI (GPT)', model: 'gpt-5.6', own: false })
+  on('process.run', (_, e: any) => { const a = e.argv.slice(2).join(' '); return { value: { exitCode: 0, stdout: a === 'json now' ? nowJson : a === 'json providers' ? JSON.stringify(PROVIDERS) : 'OK', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  on('ui.open', () => ({ value: { isPlaced: true } })); on('ui.focus', () => ({ value: undefined })); on('ui.close', () => ({ value: undefined })); on('ui.log', () => ({ value: undefined }))
+  const BAND = { plugin: 'connect', surface: 'terminal', component: 'AbovePrompt', props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 3 } } as const
+  await $.command.run({ command: 'connect', args: 'claude' }) // any switch refreshes the band
+  let ui = await $.ui.mount(BAND)
+  const model = await ui.find({ type: 'Text', text: /gpt-5\.6/ })
+  expect(model?.props?.color).toBe('warning')
+  expect(await ui.find({ type: 'Text', text: /OpenAI \(GPT\)/ })).toBeTruthy()
+  await ui.unmount()
+  nowJson = JSON.stringify({ name: 'Claude (your own login)', model: '', own: true })
+  await $.command.run({ command: 'connect', args: 'claude' })
+  ui = await $.ui.mount(BAND)
+  expect(await ui.find({ type: 'Text', text: /gpt-5\.6/ })).toBeUndefined()
+  await ui.unmount()
 })

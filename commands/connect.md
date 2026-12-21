@@ -46,5 +46,5 @@ Tool: `node "${CLAUDE_PLUGIN_ROOT}/cli/connect.mjs" <command>`. Commands: `list 
 - With "Anthropic (your own API key)" the Claude model is the one picked with `/model`.
 - The local router starts automatically; nothing to install. If it stops, the next message restarts it (`ensure`).
 - The very first switch needs a few seconds before Claude Code uses the router; later switches are instant.
-- Claude Code's own model name in the status line does not change; `/connect status` shows where requests really go.
+- While another provider is in use, a yellow line above the prompt shows its model and name; Claude Code's own status line keeps the Claude model name. `/connect status` shows the same in text.
 - Other models can be weaker than Claude at file edits and tool calls. Do not promise the same results.

@@ -444,6 +444,10 @@ async function cmdJson(what, q) {
     partial = age === Infinity;
     if (!partial && age > 3600e3) spawn(process.execPath, [fileURLToPath(import.meta.url), 'refresh'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
   }
+  if (what === 'now') { // what the band above the prompt shows
+    const st = readJson(F.state, {}); const rt = readJson(F.route, null);
+    return console.log(JSON.stringify({ name: st.name || '', model: rt?.model || '', own: !st.name || rt?.kind === 'login' }));
+  }
   if (what === 'providers') {
     const keys = readJson(F.keys, {}); const st = readJson(F.state, {});
     const out = providers().map((x, i) => ({ n: i + 1, name: x.name, id: x.id || '', popular: x._rank < 100, hasKey: !!(keys[x.name] || envKey(x)), free: !!(x.freeCount || /free/i.test(x.tier || '')), tested: /^works/.test(x.status || ''), active: st.name === x.name }));

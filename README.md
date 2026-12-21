@@ -50,7 +50,7 @@ Recently used models appear at the top of the picker, so switching back is two k
 - **Codex and the newest GPT models work.** The router picks the OpenAI endpoint each model needs.
 - **Anthropic with your own API key:** the Claude model is the one you pick with `/model`.
 - **Other models are not Claude.** They can be weaker at file edits and tool calls.
-- Claude Code's status line keeps showing its own model name; `/connect status` shows the real destination.
+- **You always see what answers.** While another provider is in use, a yellow line above the prompt shows the model and the provider. Claude Code's own status line keeps its Claude model name.
 
 ## Update
 

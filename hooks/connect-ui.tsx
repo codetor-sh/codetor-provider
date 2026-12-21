@@ -5,12 +5,14 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { DialogState, ModelRow, Provider } from '../types'
+import type { DialogState, ModelRow, Now, Provider } from '../types'
 
 const PANE = 'connect'
 const LIST_ROWS = 12
 const EMPTY: DialogState = { screen: 'providers', query: '', providers: [], active: '', model: '', own: true, routed: false, recent: [], canFallback: false, fallback: false, provider: '', models: [], def: '', note: '' }
 const dialog = atom({ plugin: 'connect', key: 'dialog' } as const, EMPTY, { shape: 'dialog-1' })
+const OWN: Now = { name: '', model: '', own: true }
+const now = atom({ plugin: 'connect', key: 'now' } as const, OWN)
 
 const score = (text: string, q: string) => {
   const t = text.toLowerCase(), s = q.toLowerCase().trim()
@@ -36,6 +38,12 @@ async function cli($: any, args: string[], stdin?: string) {
   }
   return { ok: false, out: NO_NODE }
 }
+// The band follows the route file, which any Claude Code window may have changed: it is read again after every switch and with every prompt.
+async function refreshNow($: any) {
+  const r = await cli($, ['json', 'now'])
+  if (!r.ok) return
+  try { const j = JSON.parse(r.out) as Now; await update($, now, () => ({ name: String(j.name || ''), model: String(j.model || ''), own: j.own !== false })) } catch {}
+}
 function set($: any, patch: Partial<DialogState>) { return update($, dialog, s => ({ ...s, ...patch })) }
 // A new screen drops the element that held the keys: take the keyboard back and put it on the screen's field.
 async function show($: any, patch: Partial<DialogState>, field: string) {
@@ -44,6 +52,7 @@ async function show($: any, patch: Partial<DialogState>, field: string) {
   try { await $.ui.focus({ requestId: PANE, key: field }) } catch {}
 }
 async function finish($: any, text: string) {
+  await refreshNow($)
   await $.ui.close({ id: PANE })
   $.ui.log(text)
   await set($, EMPTY)
@@ -133,15 +142,34 @@ async function handle($: any, e: any, next: any) {
   if (/^(off|claude|status)$/i.test(args)) {
     const a = args.toLowerCase()
     const r = await cli($, a === 'claude' ? ['use', 'claude'] : [a])
+    if (a !== 'status') await refreshNow($)
     const text = !r.ok || a === 'status' ? r.out : a === 'off' ? 'connect is switched off: plain Claude Code with your own account (/login).' : 'Now using your own Claude account (/login). Same conversation.'
     return { text, isTextDisplayOnly: true as const }
   }
-  if (args && /\s/.test(args)) return next(e) // "forget x", "<provider> <model>" and other forms keep the text flow
+  if (args && /\s/.test(args)) return next(e) // "forget x", "<provider> <model>" and other forms keep the text flow (the band catches up with the next prompt)
   return openDialog($, args || undefined)
 }
 export const register: Register = on => {
   on('command.run', { command: 'connect' }, handle)
   on('command.run', { command: 'connect:connect' }, handle)
+
+  on('session.start', async ($, e, next) => { void refreshNow($); return next(e) })
+  on('prompt.submit', async ($, e, next) => { void refreshNow($); return next(e) })
+  on('turn.complete', async ($, e, next) => { void refreshNow($); return next(e) })
+
+  // While another provider answers, a yellow line above the prompt always says which one and which model.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const n = await read($, now)
+    if (e.props.hasSurvey || n.own || !n.name) return next(e)
+    const { Box, Text } = $.ui.resolve(e) as any
+    return (
+      <Box gap="sm">
+        <Text color="warning" bold>● {n.model || n.name}</Text>
+        <Text color="warning">{n.model ? n.name : ''}</Text>
+        <Text dimColor>not Claude · /connect claude to go back</Text>
+      </Box>
+    )
+  })
 
   on('ui.close', async ($, e, next) => {
     if (e.id !== PANE) return next(e)
